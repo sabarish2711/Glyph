@@ -1,17 +1,21 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="description" content="Obelisk Voltage: Desert Monoliths — Charge ancient sandstone obelisks, link crackling voltage arcs, and defend the desert basin." />
+  <meta name="description"
+    content="Obelisk Voltage: Desert Monoliths — Charge ancient sandstone obelisks, link crackling voltage arcs, and defend the desert basin." />
   <title>Obelisk Voltage: Desert Monoliths</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
   <link rel="stylesheet" href="style.css" />
 </head>
+
 <body>
   <main class="app-shell">
     <div class="stage-frame" id="stageFrame">
-      <canvas id="gameCanvas" width="1280" height="720" aria-label="Obelisk Voltage: Desert Monoliths game canvas"></canvas>
+      <canvas id="gameCanvas" width="1280" height="720"
+        aria-label="Obelisk Voltage: Desert Monoliths game canvas"></canvas>
 
       <!-- Active Gameplay HUD -->
       <div class="hud hidden" id="hud" aria-live="polite">
@@ -39,12 +43,35 @@
             </div>
           </div>
 
+          <!-- Dynamic Voltage HUD -->
+          <div class="hud-panel hud-voltage-panel" id="voltagePanel" aria-label="Dynamic Voltage Readout">
+            <div class="volt-top-row">
+              <span class="hud-label">VOLTAGE</span>
+              <span class="volt-state-chip" id="voltageState">NOMINAL</span>
+            </div>
+            <div class="volt-main-row">
+              <span class="volt-readout"><strong id="voltageVal">0.0</strong><small>kV</small></span>
+              <svg class="volt-wave" viewBox="0 0 88 22" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="0" y1="11" x2="88" y2="11" stroke="rgba(255,214,128,0.16)" stroke-width="1" />
+                <polyline id="voltageWaveLine" fill="none" stroke="#57f0ff" stroke-width="1.8" stroke-linecap="round"
+                  stroke-linejoin="round" points="0,11 88,11" />
+              </svg>
+            </div>
+            <div class="volt-track">
+              <div class="volt-fill" id="voltageFill"></div>
+            </div>
+          </div>
+
           <div class="hud-actions">
             <button class="icon-btn" id="muteBtn" type="button" title="Toggle Audio (M)" aria-label="Toggle audio">
               <span id="muteIcon">&#128266;</span>
             </button>
-            <button class="icon-btn" id="pauseBtn" type="button" title="Pause (P / Esc)" aria-label="Pause game">
-              <span>&#10074;&#10074;</span>
+            <button class="icon-btn" id="restartHudBtn" type="button" title="Restart Run (R)" aria-label="Restart run">
+              <span>&#x21BB;</span>
+            </button>
+            <button class="icon-btn" id="pauseBtn" type="button" title="Pause / Resume (P / Esc)"
+              aria-label="Pause or resume game">
+              <span id="pauseIcon">&#10074;&#10074;</span>
             </button>
           </div>
         </div>
@@ -58,27 +85,145 @@
         </div>
 
         <div class="hud-bottom">
-          <div class="hud-panel hud-hull-panel">
-            <span class="hud-label">HULL</span>
-            <div class="hull-pips" id="hullPips"></div>
+          <div class="hud-left-cluster">
+            <div class="hud-panel hud-hull-panel">
+              <span class="hud-label">HULL</span>
+              <div class="hull-pips" id="hullPips"></div>
+            </div>
+
+            <!-- Twin Motor Status Panel (Powered by Potentiometer Vout) -->
+            <div class="hud-panel hud-motors-panel" id="motorsPanel" aria-label="Twin Motor Status">
+              <div class="motor-header">
+                <span class="hud-label">TWIN MOTORS</span>
+                <span class="motor-req-tag">REQ 20.0kV &middot; 2.00A</span>
+                <span class="motor-sync" id="motorSyncBadge">SYNC</span>
+              </div>
+              <canvas class="motors-canvas" id="motorsCanvas" width="248" height="66" aria-label="Animated spinning twin motor turbine mechanisms"></canvas>
+              <div class="motor-specs-row">
+                <div class="motor-spec-cell">
+                  <span class="ms-lbl">MTR-L <em id="motorLeftState">IDLE</em></span>
+                  <span class="ms-vi" id="motorLeftVI">0.0kV &middot; 0.00A</span>
+                </div>
+                <div class="motor-spec-cell">
+                  <span class="ms-lbl">MTR-R <em id="motorRightState">IDLE</em></span>
+                  <span class="ms-vi" id="motorRightVI">0.0kV &middot; 0.00A</span>
+                </div>
+              </div>
+              <div class="motor-row">
+                <span class="motor-tag">L</span>
+                <div class="motor-track">
+                  <div class="motor-fill" id="motorLeftFill"></div>
+                </div>
+                <span class="motor-pct" id="motorLeftVal">0%</span>
+              </div>
+              <div class="motor-row">
+                <span class="motor-tag">R</span>
+                <div class="motor-track">
+                  <div class="motor-fill" id="motorRightFill"></div>
+                </div>
+                <span class="motor-pct" id="motorRightVal">0%</span>
+              </div>
+            </div>
           </div>
 
-          <div class="hud-panel hud-capacitor-panel" id="capacitorPanel">
-            <div class="cap-header">
-              <span class="hud-label">OVERLOAD CAPACITOR</span>
-              <span class="cap-hint" id="overloadHint">CHARGE &amp; LINK</span>
+          <div class="hud-center-cluster">
+            <!-- Potentiometer Voltage Divider Panel -->
+            <div class="hud-panel hud-pot-panel" id="potPanel" aria-label="Potentiometer Voltage Divider">
+              <div class="pot-header">
+                <span class="hud-label">POTENTIOMETER &middot; <span id="potTotalVal">10.00 k&Omega;</span></span>
+                <div class="pot-header-right">
+                  <div class="pot-fine-group" role="group" aria-label="Fine wiper adjustment">
+                    <button class="pot-mini-btn" id="potDecBtn" type="button"
+                      title="Fine decrease -1% (-)">&minus;1%</button>
+                    <button class="pot-mini-btn" id="potCenterBtn" type="button"
+                      title="Center wiper at 50% (0)">50%</button>
+                    <button class="pot-mini-btn" id="potIncBtn" type="button" title="Fine increase +1% (=)">+1%</button>
+                  </div>
+                  <span class="pot-key-hint"
+                    title="Slide: [ / ] or Z / C | Fine: - / = | Center: 0 | Ends: Home / End">[ / ] &middot; - /
+                    =</span>
+                  <span class="pot-mode-chip optimal" id="potModeChip">OPTIMAL</span>
+                </div>
+              </div>
+              <canvas class="pot-canvas" id="potCanvas" width="380" height="44"
+                aria-label="Interactive potentiometer resistor coil with movable glowing wiper"></canvas>
+              <div class="pot-metrics">
+                <div class="pot-metric"><span class="pm-k">R1</span><span class="pm-v pm-amber" id="potR1Val">5.00
+                    k&Omega;</span></div>
+                <div class="pot-metric"><span class="pm-k">R2</span><span class="pm-v pm-cyan" id="potR2Val">5.00
+                    k&Omega;</span></div>
+                <div class="pot-metric"><span class="pm-k">Vout</span><span class="pm-v pm-gold" id="potVoutVal">0.0
+                    kV</span></div>
+                <div class="pot-metric"><span class="pm-k">I</span><span class="pm-v" id="potCurrVal">0.00 A</span>
+                </div>
+                <div class="pot-metric"><span class="pm-k">TAP</span><span class="pm-v pm-cyan"
+                    id="potPctVal">55%</span></div>
+              </div>
+              <!-- Precise Target Voltage & 3.0s Stability Light Bar -->
+              <div class="pot-stability-row" id="potStabilityRow" aria-label="Target Voltage Stability">
+                <div class="stab-target">
+                  <span class="stab-lbl">TARGET</span>
+                  <strong class="stab-kv" id="targetVoltVal">24.0 kV</strong>
+                </div>
+                <div class="stab-bar-wrap">
+                  <div class="stab-bar-top">
+                    <span class="stab-state-text" id="stabStateText">TUNING</span>
+                    <span class="stab-timer" id="stabilityTimerVal">0.0 / 3.0s</span>
+                  </div>
+                  <div class="stab-track">
+                    <div class="stab-fill" id="stabilityFill"></div>
+                  </div>
+                </div>
+                <div class="stab-leds" aria-label="Stability Indicator Lights">
+                  <span class="stab-led led-yellow active" id="stabYellowLed" title="Yellow Light: Adjusting / Stabilizing"></span>
+                  <span class="stab-led led-green" id="stabGreenLed" title="Green Light: Precise Target Locked (3.0s)"></span>
+                </div>
+              </div>
             </div>
-            <div class="cap-track">
-              <div class="cap-fill" id="capacitorFill"></div>
+
+            <div class="hud-panel hud-capacitor-panel" id="capacitorPanel">
+              <div class="cap-header">
+                <span class="hud-label">OVERLOAD CAPACITOR</span>
+                <span class="cap-hint" id="overloadHint">CHARGE &amp; LINK</span>
+              </div>
+              <div class="cap-track">
+                <div class="cap-fill" id="capacitorFill"></div>
+              </div>
             </div>
           </div>
 
-          <div class="hud-panel hud-dash-panel">
-            <span class="hud-label">DASH</span>
-            <div class="dash-track">
-              <div class="dash-fill" id="dashFill"></div>
+          <div class="hud-right-cluster">
+            <!-- Alert Timer Control Panel -->
+            <div class="hud-panel hud-alert-panel" id="alertPanel" aria-label="Alert Timer Control">
+              <div class="alert-top-row">
+                <span class="hud-label">ALERT TIMER</span>
+                <span class="alert-status" id="alertStatus">LIVE</span>
+              </div>
+              <div class="alert-mid-row">
+                <span class="alert-time" id="alertTimeVal">00:12</span>
+                <div class="alert-controls">
+                  <button class="alert-btn" id="alertDecBtn" type="button" title="Decrease alert interval (-5s)"
+                    aria-label="Decrease alert interval">&minus;</button>
+                  <button class="alert-btn" id="alertIncBtn" type="button" title="Increase alert interval (+5s)"
+                    aria-label="Increase alert interval">+</button>
+                  <button class="alert-btn alert-btn-wide" id="alertToggleBtn" type="button"
+                    title="Hold or Resume Alert Timer">HOLD</button>
+                  <button class="alert-btn alert-btn-fire" id="alertTriggerBtn" type="button"
+                    title="Trigger Storm Alert Now">!</button>
+                </div>
+              </div>
+              <div class="alert-track">
+                <div class="alert-fill" id="alertFill"></div>
+              </div>
             </div>
-            <span class="key-cap">SPACE</span>
+
+            <div class="hud-panel hud-dash-panel">
+              <span class="hud-label">DASH</span>
+              <div class="dash-track">
+                <div class="dash-fill" id="dashFill"></div>
+              </div>
+              <span class="key-cap">SPACE</span>
+            </div>
           </div>
         </div>
       </div>
@@ -105,17 +250,22 @@
             <defs>
               <path id="outerRunePath" d="M 300,300 m -245,0 a 245,245 0 1,1 490,0 a 245,245 0 1,1 -490,0" />
             </defs>
-            <circle cx="300" cy="300" r="268" fill="none" stroke="rgba(255,212,118,0.22)" stroke-width="1.2" stroke-dasharray="3 9" />
+            <circle cx="300" cy="300" r="268" fill="none" stroke="rgba(255,212,118,0.22)" stroke-width="1.2"
+              stroke-dasharray="3 9" />
             <circle cx="300" cy="300" r="224" fill="none" stroke="rgba(255,204,98,0.28)" stroke-width="1.4" />
             <text class="rune-ring-text">
               <textPath href="#outerRunePath" startOffset="0%">
-                &#x16A0; &#x16DF; &#x16B1; &#x16A8; &#x16CB; &#x16C9; &#x16DE; &#x16B7; &#x16A6; &#x16D2; &#x16C1; &#x16BA; &#x16A2; &#x16D7; &#x16CF; &#x16B9; &#x16A0; &#x16DF; &#x16B1; &#x16A8; &#x16CB; &#x16C9; &#x16DE; &#x16B7;
+                &#x16A0; &#x16DF; &#x16B1; &#x16A8; &#x16CB; &#x16C9; &#x16DE; &#x16B7; &#x16A6; &#x16D2; &#x16C1;
+                &#x16BA; &#x16A2; &#x16D7; &#x16CF; &#x16B9; &#x16A0; &#x16DF; &#x16B1; &#x16A8; &#x16CB; &#x16C9;
+                &#x16DE; &#x16B7;
               </textPath>
             </text>
           </svg>
           <svg class="rune-wheel rune-wheel-inner" viewBox="0 0 460 460">
-            <circle cx="230" cy="230" r="196" fill="none" stroke="rgba(255,222,138,0.34)" stroke-width="1.5" stroke-dasharray="18 8 4 8" />
-            <polygon points="230,28 405,129 405,331 230,432 55,331 55,129" fill="none" stroke="rgba(243,190,104,0.24)" stroke-width="1.2" />
+            <circle cx="230" cy="230" r="196" fill="none" stroke="rgba(255,222,138,0.34)" stroke-width="1.5"
+              stroke-dasharray="18 8 4 8" />
+            <polygon points="230,28 405,129 405,331 230,432 55,331 55,129" fill="none" stroke="rgba(243,190,104,0.24)"
+              stroke-width="1.2" />
             <polygon points="230,43 392,324 68,324" fill="none" stroke="rgba(87,240,255,0.16)" stroke-width="1" />
             <polygon points="230,417 68,136 392,136" fill="none" stroke="rgba(87,240,255,0.16)" stroke-width="1" />
           </svg>
@@ -228,9 +378,11 @@
           <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
           <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
 
-          <div class="title-eyebrow"><span class="rune-sep">&#x16DF;</span> ATLAS OF MONOLITHS <span class="rune-sep">&#x16DF;</span></div>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16DF;</span> ATLAS OF MONOLITHS <span
+              class="rune-sep">&#x16DF;</span></div>
           <h2 class="subview-title">CHOOSE SECTOR</h2>
-          <p class="subview-desc">Select any desert basin to preview its sky and monolith ring, then launch directly inside.</p>
+          <p class="subview-desc">Select any desert basin to preview its sky and monolith ring, then launch directly
+            inside.</p>
 
           <div class="sector-grid" id="sectorGrid"></div>
 
@@ -253,7 +405,8 @@
           <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
           <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
 
-          <div class="title-eyebrow"><span class="rune-sep">&#x16B1;</span> ANCIENT CODEX <span class="rune-sep">&#x16B1;</span></div>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16B1;</span> ANCIENT CODEX <span
+              class="rune-sep">&#x16B1;</span></div>
           <h2 class="subview-title">GRIMOIRE</h2>
 
           <div class="control-grid">
@@ -261,24 +414,33 @@
             <div><kbd>MOUSE</kbd> + <kbd>LMB</kbd><span>Fire Arc Bolts &amp; Charge Obelisks</span></div>
             <div><kbd>E</kbd> / <kbd>Q</kbd> / <kbd>RMB</kbd><span>Unleash Chain Overload / Arc Nova</span></div>
             <div><kbd>SPACE</kbd> / <kbd>SHIFT</kbd><span>Phase Dash (Brief Invulnerability)</span></div>
+            <div><kbd>[</kbd> / <kbd>]</kbd> or <kbd>Z</kbd> / <kbd>C</kbd><span>Slide Potentiometer Wiper</span></div>
+            <div><kbd>-</kbd> / <kbd>=</kbd> &middot; <kbd>0</kbd> &middot; <kbd>HOME/END</kbd><span>Fine &plusmn;1%
+                &middot; Center 50% &middot; Ends</span></div>
+            <div><kbd>P</kbd> / <kbd>ESC</kbd><span>Pause / Resume Circuit</span></div>
+            <div><kbd>R</kbd> / <kbd>M</kbd><span>Restart Run / Toggle Audio</span></div>
           </div>
 
           <div class="grimoire-lore">
             <div class="lore-item">
               <img src="assets/glyph-sun.svg" alt="" />
-              <div><strong>Awaken Monoliths</strong> &mdash; Shoot uncharged obelisks or glide nearby to channel voltage until their capstones levitate.</div>
+              <div><strong>Awaken Monoliths</strong> &mdash; Shoot uncharged obelisks or glide nearby to channel voltage
+                until their capstones levitate.</div>
             </div>
             <div class="lore-item">
               <img src="assets/glyph-volt.svg" alt="" />
-              <div><strong>Weave Voltage Arcs</strong> &mdash; Charged neighbors snap together with crackling plasma beams that vaporize enemies crossing them.</div>
+              <div><strong>Weave Voltage Arcs</strong> &mdash; Charged neighbors snap together with crackling plasma
+                beams that vaporize enemies crossing them.</div>
             </div>
             <div class="lore-item">
               <img src="assets/glyph-eye.svg" alt="" />
-              <div><strong>Chain Overload</strong> &mdash; At 100% Capacitor, trigger Overload to detonate every active arc, clear enemy orbs, and heal Hull at 4+ links.</div>
+              <div><strong>Chain Overload</strong> &mdash; At 100% Capacitor, trigger Overload to detonate every active
+                arc, clear enemy orbs, and heal Hull at 4+ links.</div>
             </div>
             <div class="lore-item">
               <img src="assets/glyph-diamond.svg" alt="" />
-              <div><strong>Watch for Weavers</strong> &mdash; Violet Void Weavers drain charged obelisks. Armored Bastions take extra damage from Voltage Arcs!</div>
+              <div><strong>Watch for Weavers</strong> &mdash; Violet Void Weavers drain charged obelisks. Armored
+                Bastions take extra damage from Voltage Arcs!</div>
             </div>
           </div>
 
@@ -296,7 +458,8 @@
           <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
           <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
 
-          <div class="title-eyebrow"><span class="rune-sep">&#x16C9;</span> RITES OF TRIAL <span class="rune-sep">&#x16C9;</span></div>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16C9;</span> RITES OF TRIAL <span
+              class="rune-sep">&#x16C9;</span></div>
           <h2 class="subview-title">OPTIONS</h2>
 
           <div class="option-block">
@@ -356,12 +519,16 @@
           <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
           <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
           <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
-          <div class="title-eyebrow"><span class="rune-sep">&#x16DF;</span> CIRCUIT SUSPENDED <span class="rune-sep">&#x16DF;</span></div>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16DF;</span> CIRCUIT SUSPENDED <span
+              class="rune-sep">&#x16DF;</span></div>
           <h2 class="modal-title">PAUSED</h2>
           <div class="modal-buttons">
-            <button class="rune-btn rune-btn-primary" id="resumeBtn" type="button"><span class="btn-label">RESUME</span></button>
-            <button class="rune-btn rune-btn-gold" id="restartBtn" type="button"><span class="btn-label">RESTART RUN</span></button>
-            <button class="rune-btn rune-btn-subtle" id="menuBtn" type="button"><span class="btn-label">MAIN MENU</span></button>
+            <button class="rune-btn rune-btn-primary" id="resumeBtn" type="button"><span
+                class="btn-label">RESUME</span></button>
+            <button class="rune-btn rune-btn-gold" id="restartBtn" type="button"><span class="btn-label">RESTART
+                RUN</span></button>
+            <button class="rune-btn rune-btn-subtle" id="menuBtn" type="button"><span class="btn-label">MAIN
+                MENU</span></button>
           </div>
         </div>
       </section>
@@ -373,11 +540,13 @@
           <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
           <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
           <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
-          <div class="title-eyebrow"><span class="rune-sep">&#x16A0;</span> RESONANCE STABILIZED <span class="rune-sep">&#x16A0;</span></div>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16A0;</span> RESONANCE STABILIZED <span
+              class="rune-sep">&#x16A0;</span></div>
           <h2 class="modal-title" id="clearTitle">SECTOR I CLEAR</h2>
           <div class="summary-grid" id="clearStats"></div>
           <div class="modal-buttons">
-            <button class="rune-btn rune-btn-primary" id="nextSectorBtn" type="button"><span class="btn-label">NEXT SECTOR</span></button>
+            <button class="rune-btn rune-btn-primary" id="nextSectorBtn" type="button"><span class="btn-label">NEXT
+                SECTOR</span></button>
           </div>
         </div>
       </section>
@@ -390,12 +559,15 @@
           <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
           <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
           <img class="emblem emblem-sm" src="assets/obelisk-emblem.svg" alt="" width="72" height="72" />
-          <div class="title-eyebrow"><span class="rune-sep">&#x16A0;</span> THE BASIN REMEMBERS <span class="rune-sep">&#x16A0;</span></div>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16A0;</span> THE BASIN REMEMBERS <span
+              class="rune-sep">&#x16A0;</span></div>
           <h2 class="modal-title">CROWN OF RA RESTORED</h2>
           <div class="summary-grid" id="victoryStats"></div>
           <div class="modal-buttons">
-            <button class="rune-btn rune-btn-primary" id="endlessBtn" type="button"><span class="btn-label">ENDLESS ASCENSION</span></button>
-            <button class="rune-btn rune-btn-subtle" id="victoryMenuBtn" type="button"><span class="btn-label">MAIN MENU</span></button>
+            <button class="rune-btn rune-btn-primary" id="endlessBtn" type="button"><span class="btn-label">ENDLESS
+                ASCENSION</span></button>
+            <button class="rune-btn rune-btn-subtle" id="victoryMenuBtn" type="button"><span class="btn-label">MAIN
+                MENU</span></button>
           </div>
         </div>
       </section>
@@ -411,8 +583,10 @@
           <h2 class="modal-title">SIGNAL LOST</h2>
           <div class="summary-grid" id="gameOverStats"></div>
           <div class="modal-buttons">
-            <button class="rune-btn rune-btn-primary" id="retryBtn" type="button"><span class="btn-label">RETRY</span></button>
-            <button class="rune-btn rune-btn-subtle" id="gameOverMenuBtn" type="button"><span class="btn-label">MAIN MENU</span></button>
+            <button class="rune-btn rune-btn-primary" id="retryBtn" type="button"><span
+                class="btn-label">RETRY</span></button>
+            <button class="rune-btn rune-btn-subtle" id="gameOverMenuBtn" type="button"><span class="btn-label">MAIN
+                MENU</span></button>
           </div>
         </div>
       </section>
@@ -421,4 +595,5 @@
 
   <script src="game.js"></script>
 </body>
+
 </html>

@@ -414,6 +414,794 @@ body {
 }
 
 /* --------------------------------------------------------------------------
+   Dynamic Voltage HUD, Twin Motor Status & Alert Timer Control
+   -------------------------------------------------------------------------- */
+.hud-left-cluster,
+.hud-right-cluster,
+.hud-center-cluster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-left-cluster { align-items: flex-start; }
+.hud-right-cluster { align-items: flex-end; }
+.hud-center-cluster {
+  flex: 0 1 clamp(280px, 34vw, 410px);
+  align-items: stretch;
+}
+
+.hud-center-cluster .hud-capacitor-panel {
+  flex: none;
+  width: 100%;
+  padding: 5px 10px 6px;
+}
+
+/* Potentiometer Voltage Divider Panel */
+.hud-pot-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 10px 6px;
+  pointer-events: auto;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.hud-pot-panel.optimal {
+  border-color: rgba(87, 240, 255, 0.56);
+  box-shadow: 0 0 18px rgba(87, 240, 255, 0.22);
+}
+
+.hud-pot-panel.overdrive {
+  border-color: rgba(255, 210, 96, 0.68);
+  box-shadow: 0 0 20px rgba(255, 198, 72, 0.28);
+}
+
+.pot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pot-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pot-key-hint {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--text-muted);
+  border: 1px solid rgba(224, 169, 87, 0.3);
+  border-radius: 3px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.pot-fine-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pot-mini-btn {
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(224, 169, 87, 0.38);
+  background: rgba(24, 17, 26, 0.9);
+  color: var(--brass-bright);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, transform 90ms ease;
+}
+
+.pot-mini-btn:hover {
+  border-color: var(--volt-cyan);
+  background: rgba(24, 62, 78, 0.85);
+  color: var(--volt-white);
+}
+
+.pot-mini-btn:active {
+  transform: translateY(1px);
+}
+
+.pot-mode-chip {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: #cdd8e6;
+  background: rgba(120, 140, 170, 0.22);
+  border: 1px solid rgba(160, 180, 210, 0.38);
+}
+
+.pot-mode-chip.optimal {
+  color: #071920;
+  background: linear-gradient(90deg, #98f8ff, #57f0ff);
+  border-color: #e2feff;
+}
+
+.pot-mode-chip.overdrive {
+  color: #1f1206;
+  background: linear-gradient(90deg, #ffe5a2, #f5a638);
+  border-color: #fff3d1;
+}
+
+.pot-canvas {
+  display: block;
+  width: 100%;
+  height: 44px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(16, 12, 20, 0.88), rgba(26, 17, 18, 0.82));
+  border: 1px solid rgba(224, 169, 87, 0.32);
+  cursor: grab;
+  touch-action: none;
+}
+
+.pot-canvas.is-dragging {
+  cursor: grabbing;
+  border-color: var(--volt-cyan);
+  box-shadow: inset 0 0 12px rgba(87, 240, 255, 0.2);
+}
+
+.pot-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.pot-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.08;
+  padding: 2px 3px;
+  border-radius: 4px;
+  background: rgba(12, 9, 15, 0.55);
+  border: 1px solid rgba(224, 169, 87, 0.16);
+}
+
+.pm-k {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.pm-v {
+  font-family: var(--font-mono);
+  font-size: clamp(9px, 0.78vw, 10.5px);
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.pm-amber { color: #ffba6b; }
+.pm-cyan { color: var(--volt-cyan); }
+.pm-gold { color: #ffe699; }
+
+/* Target Voltage & 3.0s Stability Indicator Row */
+.pot-stability-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(10, 8, 14, 0.72);
+  border: 1px solid rgba(224, 169, 87, 0.22);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.hud-pot-panel.in-target .pot-stability-row {
+  border-color: rgba(114, 248, 148, 0.55);
+}
+
+.hud-pot-panel.stabilized {
+  border-color: #5cff8d;
+  box-shadow: 0 0 24px rgba(92, 255, 141, 0.36);
+}
+
+.hud-pot-panel.stabilized .pot-stability-row {
+  border-color: #5cff8d;
+  box-shadow: inset 0 0 12px rgba(92, 255, 141, 0.2);
+}
+
+.stab-target {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+  min-width: 58px;
+}
+
+.stab-lbl {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
+.stab-kv {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffe58f;
+}
+
+.stab-bar-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stab-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+}
+
+.stab-state-text {
+  color: #ffd659;
+  font-weight: 700;
+}
+
+.hud-pot-panel.in-target .stab-state-text,
+.hud-pot-panel.stabilized .stab-state-text {
+  color: #7dff9e;
+}
+
+.stab-timer {
+  color: var(--text-main);
+}
+
+.stab-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.stab-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ffd84d, #5cff8d);
+  transition: width 70ms linear;
+}
+
+/* Dual Green & Yellow Indicator Lights */
+.stab-leds {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgba(18, 14, 20, 0.92);
+  border: 1px solid rgba(224, 169, 87, 0.25);
+}
+
+.stab-led {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition: background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.stab-led.led-yellow {
+  background: rgba(110, 86, 22, 0.45);
+}
+
+.stab-led.led-yellow.active {
+  background: radial-gradient(circle at 35% 35%, #fff8c2, #ffd43b 65%, #c78b00 100%);
+  border-color: #fff3b0;
+  box-shadow: 0 0 10px rgba(255, 212, 59, 0.95), 0 0 20px rgba(255, 190, 20, 0.55);
+}
+
+.stab-led.led-green {
+  background: rgba(20, 84, 42, 0.45);
+}
+
+.stab-led.led-green.active {
+  background: radial-gradient(circle at 35% 35%, #dcffe6, #49f57c 65%, #16a844 100%);
+  border-color: #d6ffe2;
+  box-shadow: 0 0 11px rgba(73, 245, 124, 0.95), 0 0 22px rgba(42, 220, 96, 0.6);
+}
+
+.stab-led.led-green.pulse {
+  animation: ledPulse 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes ledPulse {
+  from { transform: scale(0.94); filter: brightness(0.9); }
+  to { transform: scale(1.12); filter: brightness(1.25); }
+}
+
+@media (max-width: 780px) {
+  .hud-pot-panel { display: none; }
+}
+
+/* Dynamic Voltage Panel */
+.hud-voltage-panel {
+  min-width: clamp(168px, 18vw, 224px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 10px 6px;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.hud-voltage-panel.surge {
+  border-color: var(--volt-cyan);
+  box-shadow: 0 0 18px rgba(87, 240, 255, 0.36);
+}
+
+.hud-voltage-panel.overload {
+  border-color: #ffe38f;
+  box-shadow: 0 0 24px rgba(255, 214, 102, 0.52);
+}
+
+.hud-voltage-panel.critical {
+  border-color: var(--crimson);
+  box-shadow: 0 0 20px rgba(255, 94, 91, 0.48);
+}
+
+.volt-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.volt-state-chip {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--volt-cyan);
+  background: rgba(21, 142, 196, 0.24);
+  border: 1px solid rgba(87, 240, 255, 0.42);
+}
+
+.hud-voltage-panel.overload .volt-state-chip {
+  color: #1c1106;
+  background: linear-gradient(90deg, #ffe7a4, #f0b24a);
+  border-color: #fff2cc;
+}
+
+.hud-voltage-panel.critical .volt-state-chip {
+  color: #fff2f2;
+  background: rgba(210, 48, 52, 0.65);
+  border-color: #ff9e9c;
+}
+
+.volt-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.volt-readout {
+  font-family: var(--font-mono);
+  color: var(--volt-white);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  line-height: 1;
+}
+
+.volt-readout strong {
+  font-size: clamp(14px, 1.55vw, 20px);
+  font-weight: 700;
+  color: var(--volt-cyan);
+  text-shadow: 0 0 10px rgba(87, 240, 255, 0.55);
+  min-width: 3.1ch;
+  text-align: right;
+}
+
+.hud-voltage-panel.overload .volt-readout strong {
+  color: #ffe799;
+  text-shadow: 0 0 12px rgba(255, 214, 96, 0.8);
+}
+
+.volt-readout small {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.volt-wave {
+  width: clamp(62px, 6.8vw, 88px);
+  height: 20px;
+  flex-shrink: 0;
+  background: rgba(8, 12, 18, 0.55);
+  border: 1px solid rgba(87, 240, 255, 0.22);
+  border-radius: 4px;
+}
+
+.volt-track,
+.motor-track,
+.alert-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.volt-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #1b78a8, #57f0ff, #fff4c2);
+  transition: width 80ms linear;
+}
+
+/* Twin Motor Status Panel */
+.hud-motors-panel {
+  width: clamp(216px, 23vw, 272px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 9px 6px;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.hud-motors-panel.powered {
+  border-color: rgba(87, 240, 255, 0.56);
+  box-shadow: 0 0 18px rgba(87, 240, 255, 0.22);
+}
+
+.hud-motors-panel.boost {
+  border-color: #ffe38f;
+  box-shadow: 0 0 22px rgba(255, 210, 98, 0.42);
+}
+
+.motor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.motor-req-tag {
+  font-family: var(--font-mono);
+  font-size: 7.8px;
+  letter-spacing: 0.04em;
+  color: #f3ce88;
+  background: rgba(224, 169, 87, 0.14);
+  border: 1px solid rgba(243, 190, 104, 0.28);
+  border-radius: 3px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.motors-canvas {
+  display: block;
+  width: 100%;
+  height: 62px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(12, 10, 18, 0.9), rgba(22, 15, 18, 0.85));
+  border: 1px solid rgba(224, 169, 87, 0.26);
+}
+
+.motor-specs-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.motor-spec-cell {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(10, 8, 14, 0.56);
+  border: 1px solid rgba(224, 169, 87, 0.16);
+  line-height: 1.15;
+}
+
+.ms-lbl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 7.8px;
+  font-weight: 700;
+  color: var(--brass-bright);
+}
+
+.ms-lbl em {
+  font-style: normal;
+  font-size: 7.2px;
+  padding: 0 3px;
+  border-radius: 2px;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.ms-lbl em.powered { color: #051820; background: #57f0ff; }
+.ms-lbl em.low { color: #201204; background: #ffb85c; }
+.ms-lbl em.boost { color: #1c1106; background: #ffe48f; }
+.ms-lbl em.warm { color: #ffd4d2; background: rgba(215, 58, 52, 0.65); }
+
+.ms-vi {
+  font-family: var(--font-mono);
+  font-size: 8.6px;
+  font-weight: 700;
+  color: var(--volt-cyan);
+  white-space: nowrap;
+}
+
+.motor-row {
+  display: grid;
+  grid-template-columns: 12px 1fr 30px;
+  align-items: center;
+  gap: 6px;
+}
+
+.motor-sync {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  color: #82ffbe;
+  background: rgba(42, 160, 100, 0.22);
+  border: 1px solid rgba(130, 255, 190, 0.4);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.motor-sync.diff {
+  color: #ffe294;
+  background: rgba(210, 148, 42, 0.24);
+  border-color: rgba(255, 214, 102, 0.45);
+}
+
+.motor-sync.boost {
+  color: var(--volt-white);
+  background: rgba(21, 142, 196, 0.42);
+  border-color: var(--volt-cyan);
+}
+
+.motor-tag {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--brass-bright);
+}
+
+.motor-track { height: 6px; }
+
+.motor-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #df923c, #57f0ff);
+  transition: width 70ms linear;
+}
+
+.motor-fill.boost {
+  background: linear-gradient(90deg, #57f0ff, #fff5c4);
+  box-shadow: 0 0 8px rgba(87, 240, 255, 0.7);
+}
+
+.motor-fill.warm {
+  background: linear-gradient(90deg, #ff7e47, #ffd166);
+}
+
+.motor-pct {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-main);
+  text-align: right;
+}
+
+.motor-state {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  text-align: center;
+  padding: 1px 3px;
+  border-radius: 3px;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.motor-state.active {
+  color: var(--volt-cyan);
+  border-color: rgba(87, 240, 255, 0.38);
+}
+
+.motor-state.boost {
+  color: #1c1106;
+  background: #ffe38f;
+  border-color: #fff6d6;
+}
+
+.motor-state.warm {
+  color: #ffb8a8;
+  border-color: rgba(255, 110, 82, 0.55);
+}
+
+/* Alert Timer Control Panel */
+.hud-alert-panel {
+  min-width: clamp(208px, 23vw, 272px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 10px 6px;
+  pointer-events: auto;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.hud-alert-panel.warning {
+  border-color: #ffb74d;
+  box-shadow: 0 0 18px rgba(255, 168, 56, 0.42);
+}
+
+.hud-alert-panel.critical {
+  border-color: var(--crimson);
+  box-shadow: 0 0 24px rgba(255, 94, 91, 0.65);
+  animation: alertPulse 0.45s ease-in-out infinite alternate;
+}
+
+.hud-alert-panel.paused {
+  border-color: rgba(168, 178, 198, 0.45);
+}
+
+@keyframes alertPulse {
+  from { filter: brightness(1); }
+  to { filter: brightness(1.18); }
+}
+
+.alert-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.alert-status {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: #ffe399;
+  background: rgba(224, 169, 87, 0.22);
+  border: 1px solid rgba(255, 210, 108, 0.4);
+}
+
+.hud-alert-panel.warning .alert-status {
+  color: #1f1104;
+  background: #ffbe5c;
+  border-color: #fff0c2;
+}
+
+.hud-alert-panel.critical .alert-status {
+  color: #fff5f5;
+  background: #d9383a;
+  border-color: #ffc2c2;
+}
+
+.hud-alert-panel.paused .alert-status {
+  color: #cdd6e6;
+  background: rgba(110, 122, 142, 0.28);
+  border-color: rgba(168, 178, 198, 0.45);
+}
+
+.alert-mid-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.alert-time {
+  font-family: var(--font-mono);
+  font-size: clamp(14px, 1.5vw, 19px);
+  font-weight: 700;
+  color: var(--brass-bright);
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.hud-alert-panel.critical .alert-time {
+  color: #ff9c9a;
+  text-shadow: 0 0 10px rgba(255, 94, 91, 0.8);
+}
+
+.alert-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.alert-btn {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(224, 169, 87, 0.42);
+  background: rgba(28, 20, 30, 0.9);
+  color: var(--brass-bright);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 100ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.alert-btn:hover {
+  border-color: var(--gold-glow);
+  background: rgba(74, 48, 26, 0.9);
+}
+
+.alert-btn:active { transform: translateY(1px); }
+
+.alert-btn-wide {
+  min-width: 40px;
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+}
+
+.alert-btn-fire {
+  border-color: rgba(255, 118, 92, 0.6);
+  color: #ffb8a8;
+  background: rgba(72, 22, 24, 0.85);
+}
+
+.alert-btn-fire:hover {
+  border-color: #ff9e9c;
+  background: rgba(132, 34, 38, 0.92);
+  color: #ffffff;
+}
+
+.alert-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #e09e42, #ffe38f);
+  transition: width 90ms linear;
+}
+
+.hud-alert-panel.warning .alert-fill {
+  background: linear-gradient(90deg, #ff8f3a, #ffd56b);
+}
+
+.hud-alert-panel.critical .alert-fill {
+  background: linear-gradient(90deg, #c92e36, #ff7b6b);
+}
+
+.hud-alert-panel.paused .alert-fill {
+  background: linear-gradient(90deg, #647084, #9aa8bd);
+}
+
+@media (max-width: 900px) {
+  .volt-wave { display: none; }
+  .hud-voltage-panel { min-width: 120px; }
+  .hud-motors-panel { width: 176px; }
+  .hud-alert-panel { min-width: 186px; }
+}
+
+@media (max-width: 680px) {
+  .hud-voltage-panel { display: none; }
+  .hud-motors-panel { display: none; }
+  .hud-alert-panel { min-width: 158px; }
+}
+
+/* --------------------------------------------------------------------------
    Touch Controls
    -------------------------------------------------------------------------- */
 .touch-controls {

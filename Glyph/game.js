@@ -421,6 +421,12 @@
       this._tone(110, 36, 0.36, "triangle", 0.18);
     }
 
+    playStabilityLock() {
+      this._tone(523.25, 523.25, 0.18, "sine", 0.11, 0);
+      this._tone(659.25, 659.25, 0.2, "sine", 0.11, 0.07);
+      this._tone(783.99, 1046.5, 0.32, "triangle", 0.12, 0.14);
+    }
+
     playSectorClear() {
       const notes = [392, 493.88, 587.33, 783.99];
       notes.forEach((n, idx) => {
@@ -477,7 +483,10 @@
       this.overloadQueued = false;
       this.dashQueued = false;
       this.pauseQueued = false;
+      this.restartQueued = false;
       this.muteQueued = false;
+      this.wiperStepQueue = 0;   // fine adjustment steps (±0.01)
+      this.wiperJump = null;     // null | 0 | 0.5 | 1
       this.touchMove = { x: 0, y: 0, active: false };
       this.hasTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
       this.autoAimTimer = 0;
@@ -501,11 +510,18 @@
     _bindEvents() {
       window.addEventListener("keydown", (e) => {
         const code = e.code;
-        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Home", "End"].includes(code)) {
           e.preventDefault();
         }
         const firstPress = !this.keys.has(code);
         this.keys.add(code);
+
+        // Allow key-repeat for fine potentiometer adjustment (±1% steps)
+        if (code === "Minus" || code === "NumpadSubtract") {
+          this.wiperStepQueue -= 1;
+        } else if (code === "Equal" || code === "NumpadAdd") {
+          this.wiperStepQueue += 1;
+        }
 
         if (firstPress) {
           if (code === "Space" || code === "ShiftLeft" || code === "ShiftRight") {
@@ -517,8 +533,18 @@
           if (code === "KeyP" || code === "Escape") {
             this.pauseQueued = true;
           }
+          if (code === "KeyR") {
+            this.restartQueued = true;
+          }
           if (code === "KeyM") {
             this.muteQueued = true;
+          }
+          if (code === "Digit0" || code === "Numpad0") {
+            this.wiperJump = 0.5;
+          } else if (code === "Home") {
+            this.wiperJump = 0;
+          } else if (code === "End") {
+            this.wiperJump = 1;
           }
         }
       }, { passive: false });
@@ -989,7 +1015,7 @@
       this.y = y;
       this.glyphIndex = glyphIndex;
       this.radius = CONFIG.OBELISK.baseRadius;
-      this.charge = 32; // start partially awakened so players immediately see glow
+      this.charge = 55; // start partially awakened so both twin motors power up right away
       this.charged = false;
       this.pulse = Math.random() * Math.PI * 2;
       this.flashTimer = 0;
@@ -2796,6 +2822,837 @@
   }
 
   /* ========================================================================
+     11b. POTENTIOMETER DIVIDER — Exact Voltage Division & Glowing Wiper
+     ======================================================================== */
+  class PotentiometerDivider {
+    constructor(canvas, totalKOhm = 10, onChange = null) {
+      this.canvas = canvas;
+      this.ctx = canvas ? canvas.getContext("2d") : null;
+      this.onChange = typeof onChange === "function" ? onChange : null;
+      this.totalKOhm = totalKOhm; // R_total = 10.00 kΩ (10,000 Ω)
+      this.alpha = 0.55;          // Wiper tap ratio: 0.00 (GND) .. 1.00 (+Vin)
+      this.dragging = false;
+      this.hovering = false;
+      this.clampedEdge = 0;       // -1 = hit GND stop, +1 = hit +Vin stop, 0 = free
+      this.edgeFlash = 0;
+      this.sparks = [];
+      this.flowOffset = 0;
+      this.prevAlpha = this.alpha;
+      this.wiperSpeed = 0;
+      this.noiseLevel = 0;        // 0..1 acoustic signature from fast wiper drags
+
+      // Track geometry inside logical 380x44 canvas (with end-stop bumper clearance)
+      this.leftX = 40;
+      this.rightX = 340;
+      this.railY = 23;
+
+      // Exact live calculated outputs
+      this.r1KOhm = 5.0; // Upper resistor: Wiper -> +Vin
+      this.r2KOhm = 5.0; // Lower resistor: GND -> Wiper
+      this.vInKv = 0.0;
+      this.vOutKv = 0.0;
+      this.currentA = 0.0;
+      this.powerKw = 0.0;
+      this.mode = "optimal"; // low | optimal | overdrive
+
+      if (this.canvas) {
+        this._bindEvents();
+      }
+      this.recalculate(0);
+    }
+
+    static formatResistance(kOhm) {
+      const clamped = Math.max(0, kOhm);
+      if (clamped < 1.0) {
+        return `${Math.round(clamped * 1000)} \u03A9`;
+      }
+      return `${clamped.toFixed(2)} k\u03A9`;
+    }
+
+    _toLocalX(clientX) {
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width <= 0) return this.leftX;
+      return ((clientX - rect.left) / rect.width) * this.canvas.width;
+    }
+
+    _setAlphaFromClientX(clientX) {
+      const lx = this._toLocalX(clientX);
+      const raw = (lx - this.leftX) / (this.rightX - this.leftX);
+      if (raw <= 0) {
+        this.clampedEdge = -1;
+        this.edgeFlash = 0.25;
+      } else if (raw >= 1) {
+        this.clampedEdge = 1;
+        this.edgeFlash = 0.25;
+      } else {
+        this.clampedEdge = 0;
+      }
+      // Strictly clamp wiper position to [0, 1] so it can never leave the track
+      this.setAlpha(Utils.clamp(raw, 0, 1), true);
+    }
+
+    setAlpha(val, emitLive = false) {
+      const prev = this.alpha;
+      const safe = Number.isFinite(val) ? val : 0.5;
+      this.alpha = Utils.clamp(safe, 0, 1);
+
+      // Immediately recalculate voltage division values live
+      this.recalculate(this.vInKv);
+
+      if (Math.abs(this.alpha - prev) > 0.001) {
+        const wx = this.getWiperX();
+        for (let i = 0; i < 3; i++) {
+          this.sparks.push({
+            x: wx,
+            y: this.railY,
+            vx: Utils.rand(-45, 45),
+            vy: Utils.rand(-55, -14),
+            life: Utils.rand(0.18, 0.34),
+            maxLife: 0.34,
+            color: this.isOptimal() ? "#57f0ff" : "#ffe38f"
+          });
+        }
+      }
+
+      if (emitLive && this.onChange) {
+        this.onChange(this);
+      }
+    }
+
+    adjustBy(delta) {
+      this.setAlpha(this.alpha + delta, true);
+    }
+
+    _bindEvents() {
+      let activePointerId = null;
+
+      const startDrag = (clientX, pointerId = null) => {
+        this.dragging = true;
+        activePointerId = pointerId;
+        this.canvas.classList.add("is-dragging");
+        if (pointerId !== null && this.canvas.setPointerCapture) {
+          try { this.canvas.setPointerCapture(pointerId); } catch { }
+        }
+        this._setAlphaFromClientX(clientX);
+      };
+
+      const moveDrag = (clientX) => {
+        if (!this.dragging) return;
+        this._setAlphaFromClientX(clientX);
+      };
+
+      const endDrag = () => {
+        if (!this.dragging) return;
+        this.dragging = false;
+        this.clampedEdge = 0;
+        activePointerId = null;
+        this.canvas.classList.remove("is-dragging");
+      };
+
+      // Pointer events (handles mouse, pen, and touch smoothly)
+      this.canvas.addEventListener("pointerdown", (e) => {
+        if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+        e.preventDefault();
+        e.stopPropagation();
+        startDrag(e.clientX, e.pointerId);
+      });
+
+      this.canvas.addEventListener("pointermove", (e) => {
+        const lx = this._toLocalX(e.clientX);
+        this.hovering = lx >= this.leftX - 14 && lx <= this.rightX + 14;
+        if (this.dragging && (activePointerId === null || e.pointerId === activePointerId)) {
+          e.preventDefault();
+          moveDrag(e.clientX);
+        }
+      });
+
+      // Window-level tracking keeps dragging live even when the mouse leaves the track!
+      window.addEventListener("pointermove", (e) => {
+        if (this.dragging && (activePointerId === null || e.pointerId === activePointerId)) {
+          moveDrag(e.clientX);
+        }
+      });
+      window.addEventListener("pointerup", endDrag);
+      window.addEventListener("pointercancel", endDrag);
+      window.addEventListener("mouseup", endDrag);
+      window.addEventListener("blur", endDrag);
+
+      this.canvas.addEventListener("pointerleave", () => {
+        if (!this.dragging) this.hovering = false;
+      });
+    }
+
+    isOptimal() {
+      return this.alpha >= 0.45 && this.alpha <= 0.65;
+    }
+
+    getWiperX() {
+      // Double-clamp pixel coordinate strictly within track end-stops [leftX, rightX]
+      const rawX = Utils.lerp(this.leftX, this.rightX, Utils.clamp(this.alpha, 0, 1));
+      return Utils.clamp(rawX, this.leftX, this.rightX);
+    }
+
+    getOutputMultiplier() {
+      // 0.78x at 0% (cool/fast dash) -> 1.00x at 50% (optimal) -> 1.22x at 100% (overdrive)
+      return 0.78 + 0.44 * this.alpha;
+    }
+
+    recalculate(vInKv) {
+      this.vInKv = Math.max(0, vInKv);
+      // Exact unloaded voltage divider equations:
+      //   R2 (GND -> Wiper)   = R_total * alpha
+      //   R1 (Wiper -> +Vin)  = R_total * (1 - alpha)
+      //   R1 + R2             = R_total (exact conservation)
+      //   Vout                = Vin * R2 / (R1 + R2)
+      //   I                   = Vin / (R1 + R2)  [kV / kΩ = A]
+      //   P                   = Vin * I          [kV * A  = kW]
+      const rTotal = this.totalKOhm;
+      this.r2KOhm = rTotal * this.alpha;
+      this.r1KOhm = rTotal - this.r2KOhm;
+      const denom = this.r1KOhm + this.r2KOhm;
+      this.vOutKv = denom > 0 ? this.vInKv * (this.r2KOhm / denom) : 0;
+      this.currentA = denom > 0 ? this.vInKv / denom : 0;
+      this.powerKw = this.vInKv * this.currentA;
+
+      if (this.isOptimal()) this.mode = "optimal";
+      else if (this.alpha > 0.75) this.mode = "overdrive";
+      else this.mode = "low";
+    }
+
+    update(dt, vInKv) {
+      this.recalculate(vInKv);
+      if (this.edgeFlash > 0) this.edgeFlash = Math.max(0, this.edgeFlash - dt);
+      // Track wiper slide speed to generate acoustic noise when moved quickly
+      const safeDt = Math.max(dt, 0.016);
+      const delta = Math.abs(this.alpha - this.prevAlpha);
+      this.prevAlpha = this.alpha;
+      this.wiperSpeed = delta / safeDt;
+      if (this.wiperSpeed > 0.65) {
+        this.noiseLevel = Utils.clamp(this.noiseLevel + (this.wiperSpeed - 0.5) * dt * 2.2, 0, 1);
+      } else {
+        this.noiseLevel = Math.max(0, this.noiseLevel - dt * 0.9);
+      }
+      // Electron/current drift proportional to real current I
+      this.flowOffset = (this.flowOffset + dt * (14 + this.currentA * 8)) % 18;
+      for (let i = this.sparks.length - 1; i >= 0; i--) {
+        const s = this.sparks[i];
+        s.life -= dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        if (s.life <= 0) this.sparks.splice(i, 1);
+      }
+    }
+
+    draw(targetKv = null, inTarget = false, stabilized = false) {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const w = this.canvas.width;
+      const h = this.canvas.height;
+      const y = this.railY;
+      const wx = this.getWiperX();
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle optimal Resonance Zone highlight (45% - 65%)
+      const z0 = Utils.lerp(this.leftX, this.rightX, 0.45);
+      const z1 = Utils.lerp(this.leftX, this.rightX, 0.65);
+      ctx.fillStyle = "rgba(87, 240, 255, 0.09)";
+      ctx.fillRect(z0, 4, z1 - z0, h - 8);
+      ctx.strokeStyle = "rgba(87, 240, 255, 0.24)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(z0, 5); ctx.lineTo(z0, h - 5);
+      ctx.moveTo(z1, 5); ctx.lineTo(z1, h - 5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Target Voltage Marker Bracket on the resistor track
+      if (targetKv !== null && this.vInKv > 2) {
+        const targetAlpha = Utils.clamp(targetKv / this.vInKv, 0.05, 0.95);
+        const tx = Utils.lerp(this.leftX, this.rightX, targetAlpha);
+        const tolWidth = Utils.clamp((2.0 / this.vInKv) * (this.rightX - this.leftX), 6, 28);
+        ctx.save();
+        ctx.fillStyle = stabilized
+          ? "rgba(73, 245, 124, 0.28)"
+          : inTarget
+            ? "rgba(73, 245, 124, 0.2)"
+            : "rgba(255, 212, 59, 0.16)";
+        ctx.fillRect(tx - tolWidth, 3, tolWidth * 2, h - 6);
+
+        ctx.strokeStyle = (inTarget || stabilized) ? "#49f57c" : "#ffd43b";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(tx, 3);
+        ctx.lineTo(tx, h - 3);
+        ctx.stroke();
+
+        ctx.fillStyle = (inTarget || stabilized) ? "#8affaa" : "#ffe27a";
+        ctx.beginPath();
+        ctx.moveTo(tx - 4, 2);
+        ctx.lineTo(tx + 4, 2);
+        ctx.lineTo(tx, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw zig-zag wound resistor coil:
+      // Left side (GND -> Wiper) = R2 in glowing cyan
+      // Right side (Wiper -> +Vin) = R1 in warm copper-amber
+      const teeth = 26;
+      const span = this.rightX - this.leftX;
+      const step = span / teeth;
+
+      const drawCoilSegment = (startX, endX, color, glowColor) => {
+        ctx.save();
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i <= teeth; i++) {
+          const tx = this.leftX + i * step;
+          if (tx < startX - step || tx > endX + step) continue;
+          const clampedX = Utils.clamp(tx, startX, endX);
+          const peak = i === 0 || i === teeth ? 0 : (i % 2 === 1 ? -7 : 7);
+          const ty = tx >= startX && tx <= endX ? y + peak : y;
+          if (!started) { ctx.moveTo(clampedX, ty); started = true; }
+          else ctx.lineTo(clampedX, ty);
+        }
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 5;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      if (wx > this.leftX + 1) {
+        drawCoilSegment(this.leftX, wx, "#57f0ff", "rgba(87, 240, 255, 0.26)");
+      }
+      if (wx < this.rightX - 1) {
+        drawCoilSegment(wx, this.rightX, "#f0a957", "rgba(240, 169, 87, 0.24)");
+      }
+
+      // Animated current-flow pulse beads along resistor rail
+      const flowCount = Math.floor(span / 18);
+      for (let i = 0; i < flowCount; i++) {
+        const bx = this.rightX - ((i * 18 + this.flowOffset) % span);
+        const onR2 = bx <= wx;
+        ctx.fillStyle = onR2 ? "rgba(220, 255, 255, 0.72)" : "rgba(255, 232, 168, 0.65)";
+        ctx.beginPath();
+        ctx.arc(bx, y, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Mechanical brass end-stop bumpers preventing wiper from leaving track
+      ctx.save();
+      const leftStopGlow = this.clampedEdge === -1 && this.edgeFlash > 0;
+      const rightStopGlow = this.clampedEdge === 1 && this.edgeFlash > 0;
+      ctx.fillStyle = leftStopGlow ? "#ffe599" : "#b8823c";
+      ctx.fillRect(this.leftX - 3, 6, 3, h - 16);
+      ctx.fillStyle = rightStopGlow ? "#98f8ff" : "#37b5d8";
+      ctx.fillRect(this.rightX, 6, 3, h - 16);
+      ctx.restore();
+
+      // Terminals: GND (left) & +Vin (right)
+      ctx.save();
+      ctx.font = '700 8.5px "Consolas", monospace';
+      ctx.textAlign = "center";
+      // GND left
+      ctx.fillStyle = "#2b1d18";
+      ctx.strokeStyle = "#f0be68";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(this.leftX - 8, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffd98c";
+      ctx.fillText("GND", this.leftX - 16, y + 17);
+
+      // +Vin right
+      ctx.fillStyle = "#102836";
+      ctx.strokeStyle = "#57f0ff";
+      ctx.beginPath();
+      ctx.arc(this.rightX + 8, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#57f0ff";
+      ctx.fillText("+Vin", this.rightX + 16, y + 17);
+
+      // Tiny R2 & R1 segment labels along bottom rail
+      ctx.font = '700 8px "Consolas", monospace';
+      if (wx - this.leftX > 36) {
+        ctx.fillStyle = "rgba(135, 245, 255, 0.9)";
+        ctx.fillText("R2", (this.leftX + wx) / 2, h - 4);
+      }
+      if (this.rightX - wx > 36) {
+        ctx.fillStyle = "rgba(255, 200, 120, 0.9)";
+        ctx.fillText("R1", (wx + this.rightX) / 2, h - 4);
+      }
+      ctx.restore();
+
+      // Movable Glowing Wiper Contact + Tap Needle
+      const glowRadius = this.dragging ? 24 : this.hovering ? 20 : 16;
+      const corona = ctx.createRadialGradient(wx, y - 5, 2, wx, y - 5, glowRadius);
+      if (this.isOptimal()) {
+        corona.addColorStop(0, "rgba(255, 255, 240, 0.95)");
+        corona.addColorStop(0.4, "rgba(87, 240, 255, 0.65)");
+        corona.addColorStop(1, "rgba(87, 240, 255, 0)");
+      } else {
+        corona.addColorStop(0, "rgba(255, 250, 210, 0.95)");
+        corona.addColorStop(0.45, "rgba(255, 204, 82, 0.6)");
+        corona.addColorStop(1, "rgba(255, 180, 50, 0)");
+      }
+      ctx.fillStyle = corona;
+      ctx.beginPath();
+      ctx.arc(wx, y - 5, glowRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Vertical tap needle line
+      ctx.strokeStyle = this.isOptimal() ? "#8bf8ff" : "#ffe699";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(wx, 3);
+      ctx.lineTo(wx, y - 1);
+      ctx.stroke();
+
+      // Sculpted glowing diamond wiper arrow
+      ctx.fillStyle = this.isOptimal() ? "#eaffff" : "#fff4cc";
+      ctx.strokeStyle = this.isOptimal() ? "#25c4e8" : "#d9922c";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(wx, y + 1);       // contact tip touching coil
+      ctx.lineTo(wx - 7, y - 10);
+      ctx.lineTo(wx, y - 17);
+      ctx.lineTo(wx + 7, y - 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Contact sparks when sliding
+      for (const s of this.sparks) {
+        ctx.save();
+        ctx.globalAlpha = Utils.clamp(s.life / s.maxLife, 0, 1);
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  /* ========================================================================
+     11c. TWIN MOTOR MECHANISM — Spinning Turbines & Required V / I Physics
+     ======================================================================== */
+  class TwinMotorMechanism {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas ? canvas.getContext("2d") : null;
+
+      // Exact motor electrical ratings (Ohm's Law: Rm = Vreq / Ireq = 10.0 kΩ)
+      this.reqVoltageKv = 20.0;
+      this.reqCurrentA = 2.0;
+      this.windingKOhm = 10.0;
+
+      this.leftAngle = 0;
+      this.rightAngle = 0.52;
+      this.leftSpeed = 0;
+      this.rightSpeed = 0;
+      this.leftKv = 0;
+      this.rightKv = 0;
+      this.leftCurrentA = 0;
+      this.rightCurrentA = 0;
+      this.leftPowered = false;
+      this.rightPowered = false;
+      this.flowOffset = 0;
+      this.time = 0;
+    }
+
+    update(dt, vOutKv, leftLoad, rightLoad, isBoosting) {
+      this.time += dt;
+      // Differential bus distribution: steering/dash slightly trims torque between L and R
+      const boostKv = isBoosting ? 12.0 : 0;
+      const diffBiasL = Utils.clamp(0.94 + leftLoad * 0.14, 0.9, 1.14);
+      const diffBiasR = Utils.clamp(0.94 + rightLoad * 0.14, 0.9, 1.14);
+
+      this.leftKv = Math.max(0, vOutKv * diffBiasL + boostKv);
+      this.rightKv = Math.max(0, vOutKv * diffBiasR + boostKv);
+
+      // Exact Ohm's Law motor winding current: I = V / R_m (kV / kΩ = A)
+      this.leftCurrentA = this.leftKv / this.windingKOhm;
+      this.rightCurrentA = this.rightKv / this.windingKOhm;
+
+      this.leftPowered = this.leftKv >= this.reqVoltageKv && this.leftCurrentA >= this.reqCurrentA;
+      this.rightPowered = this.rightKv >= this.reqVoltageKv && this.rightCurrentA >= this.reqCurrentA;
+
+      // Rotor angular velocity scales smoothly with supplied voltage ratio
+      const ratioL = Utils.clamp(this.leftKv / this.reqVoltageKv, 0, 1.65);
+      const ratioR = Utils.clamp(this.rightKv / this.reqVoltageKv, 0, 1.65);
+      const targetSpeedL = this.leftKv < 1.5 ? 0 : (3.5 + ratioL * 11.5) * (isBoosting ? 1.55 : 1);
+      const targetSpeedR = this.rightKv < 1.5 ? 0 : (3.5 + ratioR * 11.5) * (isBoosting ? 1.55 : 1);
+
+      this.leftSpeed = Utils.lerp(this.leftSpeed, targetSpeedL, Math.min(1, dt * 6.5));
+      this.rightSpeed = Utils.lerp(this.rightSpeed, targetSpeedR, Math.min(1, dt * 6.5));
+
+      // Counter-rotating balanced desert drive turbines
+      this.leftAngle = (this.leftAngle + this.leftSpeed * dt) % (Math.PI * 2);
+      this.rightAngle = (this.rightAngle - this.rightSpeed * dt) % (Math.PI * 2);
+
+      const avgCurr = (this.leftCurrentA + this.rightCurrentA) * 0.5;
+      this.flowOffset = (this.flowOffset + dt * (12 + avgCurr * 14)) % 14;
+    }
+
+    draw(isBoosting, leftWarm, rightWarm) {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const w = this.canvas.width;
+      const h = this.canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const lx = 64;
+      const rx = 184;
+      const cy = 32;
+      const busY = h - 7;
+
+      // Power bus conduit linking Potentiometer Vout to BOTH twin motors
+      const busPowered = this.leftPowered && this.rightPowered;
+      const busColor = isBoosting ? "#ffe48f" : busPowered ? "#57f0ff" : (this.leftKv > 2 ? "#f0a957" : "#5a4236");
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(0,0,0,0.5)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(lx, cy + 20);
+      ctx.lineTo(lx, busY);
+      ctx.lineTo(rx, busY);
+      ctx.lineTo(rx, cy + 20);
+      ctx.stroke();
+
+      ctx.strokeStyle = busColor;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(lx, cy + 20);
+      ctx.lineTo(lx, busY);
+      ctx.lineTo(rx, busY);
+      ctx.lineTo(rx, cy + 20);
+      ctx.stroke();
+
+      // Animated current pulse beads feeding L and R motors from center junction
+      if (this.leftKv > 2 || this.rightKv > 2) {
+        const cx = w / 2;
+        ctx.fillStyle = isBoosting ? "#fff8d6" : "#d8fdff";
+        for (let i = 0; i < 4; i++) {
+          const d = (i * 14 + this.flowOffset) % 60;
+          ctx.beginPath();
+          ctx.arc(cx - d, busY, 1.8, 0, Math.PI * 2);
+          ctx.arc(cx + d, busY, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Center bus junction badge
+      ctx.fillStyle = "#1c1318";
+      ctx.strokeStyle = busColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(w / 2, busY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Draw tiny gear linkage bridge between both motor housings
+      ctx.strokeStyle = "rgba(224, 169, 87, 0.28)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(lx + 28, cy);
+      ctx.lineTo(rx - 28, cy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Draw center status glyph
+      ctx.font = '700 7.5px "Consolas", monospace';
+      ctx.textAlign = "center";
+      ctx.fillStyle = busColor;
+      ctx.fillText(isBoosting ? "BOOST" : busPowered ? "DUAL PWR" : "LOW BUS", w / 2, cy - 10);
+      ctx.fillStyle = "#e0c292";
+      ctx.fillText(`${(this.leftCurrentA + this.rightCurrentA).toFixed(2)}A TOT`, w / 2, cy + 12);
+
+      // Render both spinning turbine motor mechanisms
+      this._drawMotorUnit(ctx, lx, cy, this.leftAngle, this.leftPowered, isBoosting, leftWarm, this.leftKv, "L");
+      this._drawMotorUnit(ctx, rx, cy, this.rightAngle, this.rightPowered, isBoosting, rightWarm, this.rightKv, "R");
+      ctx.restore();
+    }
+
+    _drawMotorUnit(ctx, cx, cy, angle, powered, boosting, warm, kv, label) {
+      const rOuter = 24;
+      const rRotor = 16;
+
+      // Ambient stator glow
+      if (kv > 2) {
+        const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rOuter + 12);
+        const col = boosting
+          ? "rgba(255, 224, 128, 0.55)"
+          : powered
+            ? "rgba(87, 240, 255, 0.45)"
+            : warm
+              ? "rgba(255, 110, 82, 0.35)"
+              : "rgba(240, 169, 87, 0.28)";
+        g.addColorStop(0, col);
+        g.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rOuter + 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Outer brass stator housing
+      ctx.fillStyle = "#221619";
+      ctx.strokeStyle = boosting ? "#ffe599" : powered ? "#57f0ff" : warm ? "#ff7b6b" : "#b58344";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // 6 copper stator field coil poles
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const px = cx + Math.cos(a) * (rOuter - 4);
+        const py = cy + Math.sin(a) * (rOuter - 4);
+        ctx.fillStyle = powered ? (i % 2 === 0 ? "#4be8ff" : "#f0a957") : "#7a4c2a";
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Inner spinning rotor mechanism (6 turbine blades + armature spokes)
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+
+      const bladeColor = boosting ? "#fff5c4" : powered ? "#9af8ff" : kv > 2 ? "#f4c278" : "#6b5446";
+      ctx.fillStyle = bladeColor;
+      ctx.strokeStyle = "rgba(18, 12, 16, 0.7)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 6; i++) {
+        ctx.save();
+        ctx.rotate((i / 6) * Math.PI * 2);
+        ctx.beginPath();
+        ctx.moveTo(0, -3.2);
+        ctx.lineTo(rRotor - 2, -5.2);
+        ctx.lineTo(rRotor, 0);
+        ctx.lineTo(rRotor - 4, 3.2);
+        ctx.lineTo(0, 3.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Inner rotor ring
+      ctx.strokeStyle = boosting ? "#ffd15c" : powered ? "#18a8d8" : "#5c4230";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Rotating commutator spark arcs when running at full power
+      if (powered && Math.sin(this.time * 28 + (label === "L" ? 0 : 1.7)) > 0.35) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(rRotor - 1, -2);
+        ctx.lineTo(rRotor + 3, 0);
+        ctx.lineTo(rRotor - 1, 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Center axle hub with motor tag
+      ctx.fillStyle = "#191117";
+      ctx.strokeStyle = "#f2c67c";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 7.5px "Consolas", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = boosting ? "#ffe699" : powered ? "#57f0ff" : "#f0cb88";
+      ctx.fillText(label, cx, cy + 0.5);
+    }
+  }
+
+  /* ========================================================================
+     11d. SOUND SENTRY — Patrol Sentinel with Visible Detection Radius
+     ======================================================================== */
+  class SoundSentry {
+    constructor(waypoints, baseRadius = 152, id = 0) {
+      this.id = id;
+      this.waypoints = waypoints;
+      this.targetIdx = 1 % waypoints.length;
+      this.x = waypoints[0].x;
+      this.y = waypoints[0].y;
+      this.speed = 68;
+      this.baseRadius = baseRadius;
+      this.radius = baseRadius;
+      this.alertness = 0;      // 0..1
+      this.state = "PATROL";   // PATROL | SUSPICIOUS | ALERT
+      this.sweepAngle = Math.random() * Math.PI * 2;
+      this.pulsePhase = Math.random() * Math.PI * 2;
+      this.cooldown = 0;
+      this.waveRing = 0;
+    }
+
+    update(dt, wiperNoise, player, onAlert) {
+      this.pulsePhase += dt * 3.4;
+      this.sweepAngle = (this.sweepAngle + dt * (this.state === "ALERT" ? 3.2 : 1.15)) % (Math.PI * 2);
+      if (this.cooldown > 0) this.cooldown -= dt;
+      if (this.waveRing > 0) this.waveRing = Math.max(0, this.waveRing - dt * 1.4);
+
+      // Patrol between waypoints (slows down when suspicious/alerted)
+      const wp = this.waypoints[this.targetIdx];
+      const dx = wp.x - this.x;
+      const dy = wp.y - this.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const moveScale = this.state === "ALERT" ? 0.35 : this.state === "SUSPICIOUS" ? 0.65 : 1.0;
+      if (d < 10) {
+        this.targetIdx = (this.targetIdx + 1) % this.waypoints.length;
+      } else {
+        this.x += (dx / d) * this.speed * moveScale * dt;
+        this.y += (dy / d) * this.speed * moveScale * dt;
+      }
+
+      // Detect fast wiper movement (global acoustic scrape) + player dash noise inside radius
+      const distPlayer = Utils.dist(this.x, this.y, player.x, player.y);
+      const heardWiper = wiperNoise > 0.28;
+      const heardDash = player.dashTimer > 0 && distPlayer < this.radius + 40;
+
+      if (heardWiper || heardDash) {
+        const gain = heardWiper ? wiperNoise * 1.15 : 0.95;
+        this.alertness = Utils.clamp(this.alertness + gain * dt, 0, 1);
+        this.waveRing = 1.0;
+      } else {
+        this.alertness = Math.max(0, this.alertness - dt * 0.42);
+      }
+
+      // Smoothly expand detection radius as alertness rises
+      this.radius = Utils.lerp(this.baseRadius, this.baseRadius + 46, this.alertness);
+
+      const prevState = this.state;
+      if (this.alertness >= 0.85) this.state = "ALERT";
+      else if (this.alertness >= 0.22) this.state = "SUSPICIOUS";
+      else this.state = "PATROL";
+
+      if (this.state === "ALERT" && (prevState !== "ALERT" || this.cooldown <= 0)) {
+        this.cooldown = 3.6;
+        if (onAlert) onAlert(this);
+      }
+    }
+
+    draw(ctx) {
+      ctx.save();
+      const isAlert = this.state === "ALERT";
+      const isSusp = this.state === "SUSPICIOUS";
+      const mainColor = isAlert ? "#ff5e5b" : isSusp ? "#ffbe4f" : "#f0be68";
+      const fillTint = isAlert
+        ? "rgba(255, 94, 91, 0.14)"
+        : isSusp
+          ? "rgba(255, 190, 79, 0.11)"
+          : "rgba(240, 190, 104, 0.06)";
+
+      // Visible Detection Radius Circle
+      ctx.fillStyle = fillTint;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = isAlert
+        ? "rgba(255, 94, 91, 0.78)"
+        : isSusp
+          ? "rgba(255, 200, 92, 0.62)"
+          : "rgba(240, 190, 104, 0.3)";
+      ctx.lineWidth = isAlert ? 2.4 : 1.5;
+      ctx.setLineDash(isAlert ? [] : [7, 6]);
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Rotating radar sweep cone inside detection radius
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.rotate(this.sweepAngle);
+      const cone = ctx.createRadialGradient(0, 0, 8, 0, 0, this.radius);
+      cone.addColorStop(0, isAlert ? "rgba(255, 94, 91, 0.34)" : isSusp ? "rgba(255, 196, 78, 0.25)" : "rgba(255, 214, 128, 0.16)");
+      cone.addColorStop(1, "rgba(255, 214, 128, 0)");
+      ctx.fillStyle = cone;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, this.radius, -0.34, 0.34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Expanding acoustic wave ring when detecting fast wiper noise
+      if (this.waveRing > 0.05) {
+        const wr = (1 - this.waveRing) * this.radius;
+        ctx.strokeStyle = mainColor;
+        ctx.globalAlpha = this.waveRing * 0.75;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, Math.max(12, wr), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Sentry floating body
+      const hover = Math.sin(this.pulsePhase) * 2.5;
+      ctx.fillStyle = "rgba(18, 10, 8, 0.45)";
+      ctx.beginPath();
+      ctx.ellipse(this.x, this.y + 18, 13, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(this.x, this.y + hover);
+      ctx.fillStyle = "#2b1c1f";
+      ctx.strokeStyle = mainColor;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -16);
+      ctx.lineTo(13, 0);
+      ctx.lineTo(0, 14);
+      ctx.lineTo(-13, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Central acoustic eye iris
+      ctx.fillStyle = mainColor;
+      ctx.beginPath();
+      ctx.arc(0, -1, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff8dc";
+      ctx.beginPath();
+      ctx.arc(-1, -2.2, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Alertness micro-label above sentry when triggered
+      if (isAlert || isSusp) {
+        ctx.font = '700 9px "Consolas", monospace';
+        ctx.textAlign = "center";
+        ctx.fillStyle = mainColor;
+        ctx.fillText(isAlert ? "ALERT!" : "HEARING...", 0, -24);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  /* ========================================================================
      12. GAME ENGINE — Main loop, state machine, collision, arcs, HUD sync
      ======================================================================== */
   class GameEngine {
@@ -2848,11 +3705,74 @@
       this.hitStopTimer = 0;
       this.screenFlash = 0;
 
+      // Dynamic Voltage, Twin Motor & Alert Timer Telemetry State
+      this.voltageKv = 0;
+      this.voltageHistory = new Array(22).fill(0);
+      this.waveSampleTimer = 0;
+      this.motors = {
+        leftLoad: 0,
+        rightLoad: 0,
+        leftHeat: 0,
+        rightHeat: 0,
+        prevAngle: -Math.PI / 2
+      };
+      this.alertDuration = 12;
+      this.alertTimer = 12;
+      this.alertPaused = false;
+      this.alertFlashTimer = 0;
+
+      // Precise Target Voltage & 3.0s Stability State
+      this.targetVoltageKv = 24.0;
+      this.targetToleranceKv = 2.0;
+      this.stabilityTimer = 0;
+      this.stabilityRequired = 3.0;
+      this.stabilityLockFlash = 0;
+      this.stabilityLocksCount = 0;
+
+      // Sound-sensitive patrol sentries guarding the Sandstone Monolith Court
+      this.sentries = [
+        new SoundSentry([
+          { x: 245, y: 240 },
+          { x: 245, y: 530 },
+          { x: 430, y: 530 },
+          { x: 430, y: 240 }
+        ], 148, 0),
+        new SoundSentry([
+          { x: 1035, y: 530 },
+          { x: 1035, y: 240 },
+          { x: 850, y: 240 },
+          { x: 850, y: 530 }
+        ], 148, 1)
+      ];
+
+      // Eroding desert wind gust state (pushes wiper & reduces visibility with sand)
+      this.wind = {
+        active: false,
+        dir: 1,         // +1 = blowing right, -1 = blowing left
+        strength: 0,    // 0..1 smooth gust envelope
+        timer: 8.5,     // seconds until next gust
+        elapsed: 0,
+        duration: 4.5,
+        grains: Array.from({ length: 38 }, () => ({
+          x: Math.random() * CONFIG.WIDTH,
+          y: Math.random() * CONFIG.HEIGHT,
+          len: Utils.rand(18, 52),
+          spd: Utils.rand(360, 740),
+          alpha: Utils.rand(0.22, 0.55),
+          w: Utils.rand(1.1, 2.4)
+        }))
+      };
+
       this.lastTime = 0;
       this.accumulator = 0;
       this.dpr = 1;
 
       this._cacheDOM();
+      this.twinMotors = new TwinMotorMechanism(this.dom.motorsCanvas);
+      this.potentiometer = new PotentiometerDivider(this.dom.potCanvas, 10, () => {
+        this.input.mouseDown = false;
+        this._syncPotentiometerHUD();
+      });
       this._buildSectorGrid();
       this._rebuildHullPips();
       this._bindUI();
@@ -2878,7 +3798,9 @@
         waveProgressFill: document.getElementById("waveProgressFill"),
         muteBtn: document.getElementById("muteBtn"),
         muteIcon: document.getElementById("muteIcon"),
+        restartHudBtn: document.getElementById("restartHudBtn"),
         pauseBtn: document.getElementById("pauseBtn"),
+        pauseIcon: document.getElementById("pauseIcon"),
         bossBar: document.getElementById("bossBar"),
         bossFill: document.getElementById("bossFill"),
         hullPips: document.getElementById("hullPips"),
@@ -2887,6 +3809,54 @@
         overloadHint: document.getElementById("overloadHint"),
         dashFill: document.getElementById("dashFill"),
         touchControls: document.getElementById("touchControls"),
+
+        voltagePanel: document.getElementById("voltagePanel"),
+        voltageState: document.getElementById("voltageState"),
+        voltageVal: document.getElementById("voltageVal"),
+        voltageWaveLine: document.getElementById("voltageWaveLine"),
+        voltageFill: document.getElementById("voltageFill"),
+
+        motorsPanel: document.getElementById("motorsPanel"),
+        motorsCanvas: document.getElementById("motorsCanvas"),
+        motorSyncBadge: document.getElementById("motorSyncBadge"),
+        motorLeftFill: document.getElementById("motorLeftFill"),
+        motorLeftVal: document.getElementById("motorLeftVal"),
+        motorLeftState: document.getElementById("motorLeftState"),
+        motorLeftVI: document.getElementById("motorLeftVI"),
+        motorRightFill: document.getElementById("motorRightFill"),
+        motorRightVal: document.getElementById("motorRightVal"),
+        motorRightState: document.getElementById("motorRightState"),
+        motorRightVI: document.getElementById("motorRightVI"),
+
+        alertPanel: document.getElementById("alertPanel"),
+        alertStatus: document.getElementById("alertStatus"),
+        alertTimeVal: document.getElementById("alertTimeVal"),
+        alertDecBtn: document.getElementById("alertDecBtn"),
+        alertIncBtn: document.getElementById("alertIncBtn"),
+        alertToggleBtn: document.getElementById("alertToggleBtn"),
+        alertTriggerBtn: document.getElementById("alertTriggerBtn"),
+        alertFill: document.getElementById("alertFill"),
+
+        potPanel: document.getElementById("potPanel"),
+        potTotalVal: document.getElementById("potTotalVal"),
+        potModeChip: document.getElementById("potModeChip"),
+        potDecBtn: document.getElementById("potDecBtn"),
+        potCenterBtn: document.getElementById("potCenterBtn"),
+        potIncBtn: document.getElementById("potIncBtn"),
+        potCanvas: document.getElementById("potCanvas"),
+        potR1Val: document.getElementById("potR1Val"),
+        potR2Val: document.getElementById("potR2Val"),
+        potVoutVal: document.getElementById("potVoutVal"),
+        potCurrVal: document.getElementById("potCurrVal"),
+        potPctVal: document.getElementById("potPctVal"),
+
+        potStabilityRow: document.getElementById("potStabilityRow"),
+        targetVoltVal: document.getElementById("targetVoltVal"),
+        stabStateText: document.getElementById("stabStateText"),
+        stabilityTimerVal: document.getElementById("stabilityTimerVal"),
+        stabilityFill: document.getElementById("stabilityFill"),
+        stabYellowLed: document.getElementById("stabYellowLed"),
+        stabGreenLed: document.getElementById("stabGreenLed"),
 
         menuOverlay: document.getElementById("menuOverlay"),
         menuMainView: document.getElementById("menuMainView"),
@@ -3126,6 +4096,64 @@
         this.dom.pauseBtn.blur();
       });
 
+      this.dom.restartHudBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.startNewRun(this.selectedStartSector);
+        this.dom.restartHudBtn.blur();
+      });
+
+      // Potentiometer fine-adjustment click controls (-1% / 50% / +1%)
+      this.dom.potDecBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.potentiometer.adjustBy(-0.01);
+        this.dom.potDecBtn.blur();
+      });
+      this.dom.potCenterBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.potentiometer.setAlpha(0.5, true);
+        this.dom.potCenterBtn.blur();
+      });
+      this.dom.potIncBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.potentiometer.adjustBy(0.01);
+        this.dom.potIncBtn.blur();
+      });
+
+      // Alert Timer Controls (-5s / +5s / HOLD-RUN / manual trigger !)
+      this.dom.alertDecBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.alertDuration = Math.max(5, this.alertDuration - 5);
+        this.alertTimer = Math.min(this.alertTimer, this.alertDuration);
+        this._syncHUD();
+        this.dom.alertDecBtn.blur();
+      });
+
+      this.dom.alertIncBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.alertDuration = Math.min(30, this.alertDuration + 5);
+        this._syncHUD();
+        this.dom.alertIncBtn.blur();
+      });
+
+      this.dom.alertToggleBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.alertPaused = !this.alertPaused;
+        this.dom.alertToggleBtn.textContent = this.alertPaused ? "RUN" : "HOLD";
+        this._syncHUD();
+        this.dom.alertToggleBtn.blur();
+      });
+
+      this.dom.alertTriggerBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this._triggerAlertEvent();
+        this._syncHUD();
+        this.dom.alertTriggerBtn.blur();
+      });
+
       this.dom.resumeBtn.addEventListener("click", () => this.togglePause());
       this.dom.restartBtn.addEventListener("click", () => this.startNewRun(this.selectedStartSector));
       this.dom.menuBtn.addEventListener("click", () => this.returnToMenu());
@@ -3214,6 +4242,10 @@
       this.totalKills = 0;
       this.totalOverloads = 0;
       this.overloadCharge = 50;
+      this.stabilityTimer = 0;
+      this.stabilityLockFlash = 0;
+      this.stabilityLocksCount = 0;
+      this.targetVoltageKv = 24.0;
       this.player.reset();
       this.player.maxHull = this.difficulty.maxHull;
       this.player.hull = this.difficulty.maxHull;
@@ -3527,6 +4559,29 @@
           this.togglePause();
         }
       }
+      if (this.input.consume("restartQueued")) {
+        if (this.state !== "MENU") {
+          this.audio.unlock();
+          this.audio.playMenuClick();
+          this.startNewRun(this.state === "GAME_OVER" ? this.sectorNum : this.selectedStartSector);
+        }
+      }
+      // Fine potentiometer wiper adjustments (-/+, 0, Home/End) work during PLAYING and PAUSED
+      if (this.state === "PLAYING" || this.state === "PAUSED") {
+        if (this.input.wiperStepQueue !== 0) {
+          const steps = this.input.wiperStepQueue;
+          this.input.wiperStepQueue = 0;
+          this.potentiometer.adjustBy(steps * 0.01);
+        }
+        if (this.input.wiperJump !== null) {
+          const target = this.input.wiperJump;
+          this.input.wiperJump = null;
+          this.potentiometer.setAlpha(target, true);
+        }
+      } else {
+        this.input.wiperStepQueue = 0;
+        this.input.wiperJump = null;
+      }
     }
 
     _update(dt) {
@@ -3563,6 +4618,17 @@
       }
 
       if (this.state !== "PLAYING") {
+        // Keep continuous keyboard wiper slide working even while paused
+        if (this.state === "PAUSED") {
+          if (this.input.keys.has("BracketLeft") || this.input.keys.has("KeyZ")) {
+            this.potentiometer.adjustBy(-0.42 * dt);
+          }
+          if (this.input.keys.has("BracketRight") || this.input.keys.has("KeyC")) {
+            this.potentiometer.adjustBy(0.42 * dt);
+          }
+          this.potentiometer.update(dt, this.voltageKv);
+          this._syncPotentiometerHUD();
+        }
         this.particles.update(dt * 0.5);
         return;
       }
@@ -3581,7 +4647,21 @@
       if (this.overloadActiveTimer > 0) {
         this.overloadActiveTimer -= dt;
       } else {
-        this._addOverloadCharge(CONFIG.OVERLOAD.passiveRate * dt);
+        const resBonus = this.potentiometer.isOptimal() ? 1.55 : 1.0;
+        this._addOverloadCharge(CONFIG.OVERLOAD.passiveRate * resBonus * dt);
+      }
+
+      // Keyboard fine-tuning for potentiometer wiper ([ / ] or Z / C)
+      if (this.input.keys.has("BracketLeft") || this.input.keys.has("KeyZ")) {
+        this.potentiometer.adjustBy(-0.52 * dt);
+      }
+      if (this.input.keys.has("BracketRight") || this.input.keys.has("KeyC")) {
+        this.potentiometer.adjustBy(0.52 * dt);
+      }
+
+      // Faster dash recharge when running cool (low wiper position)
+      if (this.potentiometer.alpha < 0.3 && this.player.dashCooldown > 0) {
+        this.player.dashCooldown = Math.max(0, this.player.dashCooldown - dt * 0.25);
       }
 
       // Player input & movement
@@ -3614,19 +4694,20 @@
 
       this.player.update(dt, moveVec, aimX, aimY, this.particles);
 
-      // Firing electric arc bolts
-      if (shouldFire && this.player.fireTimer <= 0) {
+      // Firing electric arc bolts (suppress when dragging potentiometer wiper)
+      if (shouldFire && !this.potentiometer.dragging && this.player.fireTimer <= 0) {
         this.audio.unlock();
         this.player.fireTimer = CONFIG.PLAYER.fireCooldown;
         const speed = 760;
         const angle = Math.atan2(aimY - this.player.y, aimX - this.player.x);
+        const boltDamage = Math.round(20 * this.potentiometer.getOutputMultiplier());
         this.projectiles.push(new Projectile(
           this.player.x + Math.cos(angle) * 20,
           this.player.y + Math.sin(angle) * 20,
           Math.cos(angle) * speed,
           Math.sin(angle) * speed,
           true,
-          20,
+          boltDamage,
           5.5
         ));
         this.audio.playShot();
@@ -3642,10 +4723,11 @@
       }
 
       // Proximity tether charges nearest uncharged obelisk when flying near it
+      const chargeMult = this.potentiometer.getOutputMultiplier();
       for (const ob of this.obelisks) {
         const d = Utils.dist(this.player.x, this.player.y, ob.x, ob.y);
         if (!ob.charged && d < CONFIG.PLAYER.tetherRange) {
-          ob.addCharge(CONFIG.PLAYER.tetherChargeRate * dt, this.audio, this.particles);
+          ob.addCharge(CONFIG.PLAYER.tetherChargeRate * chargeMult * dt, this.audio, this.particles);
         }
         if (ob.update(dt, true)) {
           this.audio.playObeliskCharged();
@@ -3666,16 +4748,36 @@
         }
       }
 
-      // Desert storm lightning hazards
-      if (this.sector.stormRate > 0) {
-        this.stormTimer -= dt;
-        if (this.stormTimer <= 0) {
-          this.stormTimer = this.sector.stormRate * this.difficulty.stormMult * Utils.rand(0.85, 1.18);
-          const hx = Utils.clamp(this.player.x + Utils.rand(-150, 150), CONFIG.ARENA.left + 60, CONFIG.ARENA.right - 60);
-          const hy = Utils.clamp(this.player.y + Utils.rand(-110, 110), CONFIG.ARENA.top + 60, CONFIG.ARENA.bottom - 60);
-          this.hazards.push(new StormHazard(hx, hy));
-          this.audio.playWarning();
+      // Desert storm / Alert Timer countdown cycle
+      if (this.alertFlashTimer > 0) this.alertFlashTimer -= dt;
+      if (!this.alertPaused) {
+        this.alertTimer -= dt;
+        if (this.alertTimer <= 0) {
+          this._triggerAlertEvent();
         }
+      }
+
+      // Live Voltage & Twin Motor telemetry update
+      this._updateTelemetry(dt, shouldFire && !this.potentiometer.dragging);
+      this.potentiometer.update(dt, this.voltageKv);
+      this._updateStability(dt);
+
+      // Patrol sound-sensitive sentries (detect fast wiper movement!)
+      for (const s of this.sentries) {
+        s.update(dt, this.potentiometer.noiseLevel, this.player, () => {
+          this.audio.playWarning();
+          this.shakeMag = Math.max(this.shakeMag, 5);
+          this.alertFlashTimer = Math.max(this.alertFlashTimer, 0.9);
+          this.stabilityTimer = Math.max(0, this.stabilityTimer - 0.75);
+          this.particles.spawnText(
+            CONFIG.ARENA.cx,
+            CONFIG.ARENA.top + 72,
+            "SENTRY ALERT! SLIDE WIPER SLOWLY",
+            "#ff8e88",
+            17,
+            1.15
+          );
+        });
       }
 
       // Update hazards
@@ -3809,6 +4911,7 @@
       }
 
       this.particles.update(dt);
+      this._updateDesertWind(dt);
 
       // Check sector clear condition
       const sectorCleared = this.sector.boss
@@ -3877,6 +4980,282 @@
       // Dash cooldown gauge
       const dashReady = Utils.clamp(1 - this.player.dashCooldown / CONFIG.PLAYER.dashCooldown, 0, 1);
       this.dom.dashFill.style.width = `${Math.round(dashReady * 100)}%`;
+
+      // Dynamic Voltage HUD
+      const vRatio = Utils.clamp(this.voltageKv / 120, 0, 1);
+      this.dom.voltageVal.textContent = this.voltageKv.toFixed(1);
+      this.dom.voltageFill.style.width = `${Math.round(vRatio * 100)}%`;
+
+      let vState = "NOMINAL";
+      const isVoltCrit = this.player.hull <= 1 || this.alertFlashTimer > 0.25;
+      const isOverload = this.overloadActiveTimer > 0 || this.voltageKv >= 96;
+      const isSurge = this.voltageKv >= 55 || this.links.length >= 2;
+      if (this.voltageKv < 10) vState = "DORMANT";
+      else if (isOverload) vState = "OVERLOAD";
+      else if (isVoltCrit) vState = "CRITICAL";
+      else if (isSurge) vState = "SURGE";
+
+      this.dom.voltageState.textContent = vState;
+      this.dom.voltagePanel.classList.toggle("overload", isOverload);
+      this.dom.voltagePanel.classList.toggle("surge", !isOverload && !isVoltCrit && isSurge);
+      this.dom.voltagePanel.classList.toggle("critical", !isOverload && isVoltCrit);
+
+      // Update live oscilloscope waveform SVG polyline
+      const w = 88;
+      const h = 22;
+      const pts = this.voltageHistory.map((val, idx) => {
+        const px = (idx / (this.voltageHistory.length - 1)) * w;
+        const norm = Utils.clamp(val / 120, 0, 1);
+        const py = h - 3 - norm * (h - 6);
+        return `${px.toFixed(1)},${py.toFixed(1)}`;
+      }).join(" ");
+      this.dom.voltageWaveLine.setAttribute("points", pts);
+      this.dom.voltageWaveLine.setAttribute(
+        "stroke",
+        isOverload ? "#ffe38f" : isVoltCrit ? "#ff6b6b" : "#57f0ff"
+      );
+
+      // Twin Motor Status (powered live by Potentiometer Vout!)
+      const tm = this.twinMotors;
+      const lPct = Math.round(this.motors.leftLoad * 100);
+      const rPct = Math.round(this.motors.rightLoad * 100);
+      const boosting = this.player.dashTimer > 0;
+      const lWarm = this.motors.leftHeat > 0.68;
+      const rWarm = this.motors.rightHeat > 0.68;
+      const bothPowered = tm.leftPowered && tm.rightPowered;
+
+      this.dom.motorsPanel.classList.toggle("powered", !boosting && bothPowered);
+      this.dom.motorsPanel.classList.toggle("boost", boosting);
+
+      this.dom.motorLeftFill.style.width = `${lPct}%`;
+      this.dom.motorRightFill.style.width = `${rPct}%`;
+      this.dom.motorLeftVal.textContent = `${lPct}%`;
+      this.dom.motorRightVal.textContent = `${rPct}%`;
+      this.dom.motorLeftVI.textContent = `${tm.leftKv.toFixed(1)}kV \u00B7 ${tm.leftCurrentA.toFixed(2)}A`;
+      this.dom.motorRightVI.textContent = `${tm.rightKv.toFixed(1)}kV \u00B7 ${tm.rightCurrentA.toFixed(2)}A`;
+
+      this.dom.motorLeftFill.classList.toggle("boost", boosting);
+      this.dom.motorRightFill.classList.toggle("boost", boosting);
+      this.dom.motorLeftFill.classList.toggle("warm", !boosting && lWarm);
+      this.dom.motorRightFill.classList.toggle("warm", !boosting && rWarm);
+
+      const lState = boosting ? "BOOST" : tm.leftKv < 1.5 ? "OFF" : tm.leftPowered ? "PWR" : "LOW";
+      const rState = boosting ? "BOOST" : tm.rightKv < 1.5 ? "OFF" : tm.rightPowered ? "PWR" : "LOW";
+      this.dom.motorLeftState.textContent = lState;
+      this.dom.motorRightState.textContent = rState;
+      this.dom.motorLeftState.className = boosting ? "boost" : tm.leftPowered ? "powered" : tm.leftKv >= 1.5 ? "low" : "";
+      this.dom.motorRightState.className = boosting ? "boost" : tm.rightPowered ? "powered" : tm.rightKv >= 1.5 ? "low" : "";
+
+      if (boosting) {
+        this.dom.motorSyncBadge.textContent = "BOOST";
+        this.dom.motorSyncBadge.className = "motor-sync boost";
+      } else if (bothPowered) {
+        this.dom.motorSyncBadge.textContent = "BOTH ON";
+        this.dom.motorSyncBadge.className = "motor-sync";
+      } else if (tm.leftKv < 1.5 && tm.rightKv < 1.5) {
+        this.dom.motorSyncBadge.textContent = "OFF";
+        this.dom.motorSyncBadge.className = "motor-sync diff";
+      } else {
+        this.dom.motorSyncBadge.textContent = "LOW V";
+        this.dom.motorSyncBadge.className = "motor-sync diff";
+      }
+
+      tm.draw(boosting, lWarm, rWarm);
+
+      // Alert Timer Control
+      const secsLeft = Math.max(0, Math.ceil(this.alertTimer));
+      const mm = String(Math.floor(secsLeft / 60)).padStart(2, "0");
+      const ss = String(secsLeft % 60).padStart(2, "0");
+      this.dom.alertTimeVal.textContent = `${mm}:${ss}`;
+      const aRatio = Utils.clamp(this.alertTimer / Math.max(1, this.alertDuration), 0, 1);
+      this.dom.alertFill.style.width = `${Math.round(aRatio * 100)}%`;
+
+      const alertCrit = this.alertFlashTimer > 0 || (!this.alertPaused && this.alertTimer <= 2.2);
+      const alertWarn = !alertCrit && !this.alertPaused && this.alertTimer <= 5.0;
+      this.dom.alertPanel.classList.toggle("paused", this.alertPaused);
+      this.dom.alertPanel.classList.toggle("warning", alertWarn);
+      this.dom.alertPanel.classList.toggle("critical", alertCrit);
+      this.dom.alertStatus.textContent = this.alertPaused
+        ? "HOLD"
+        : this.alertFlashTimer > 0
+          ? "SURGE!"
+          : alertCrit
+            ? "IMMINENT"
+            : alertWarn
+              ? "ALERT"
+              : "LIVE";
+      this.dom.alertToggleBtn.textContent = this.alertPaused ? "RUN" : "HOLD";
+
+      // Update pause button icon cleanly between Pause and Resume
+      if (this.dom.pauseIcon) {
+        this.dom.pauseIcon.innerHTML = this.state === "PAUSED" ? "&#9654;" : "&#10074;&#10074;";
+      }
+
+      // Potentiometer Voltage Divider HUD Sync (exact resistance & divider readouts)
+      this._syncPotentiometerHUD();
+    }
+
+    _syncPotentiometerHUD() {
+      const pot = this.potentiometer;
+      if (!pot) return;
+      this.dom.potTotalVal.textContent = `${pot.totalKOhm.toFixed(2)} k\u03A9`;
+      this.dom.potR1Val.textContent = PotentiometerDivider.formatResistance(pot.r1KOhm);
+      this.dom.potR2Val.textContent = PotentiometerDivider.formatResistance(pot.r2KOhm);
+      this.dom.potVoutVal.textContent = `${pot.vOutKv.toFixed(1)} kV`;
+      this.dom.potCurrVal.textContent = `${pot.currentA.toFixed(2)} A`;
+      this.dom.potPctVal.textContent = `${Math.round(pot.alpha * 100)}%`;
+
+      const modeLabel = pot.mode === "optimal" ? "OPTIMAL" : pot.mode === "overdrive" ? "OVERDRIVE" : "COOLING";
+      this.dom.potModeChip.textContent = modeLabel;
+      this.dom.potModeChip.className = "pot-mode-chip" + (pot.mode === "optimal" ? " optimal" : pot.mode === "overdrive" ? " overdrive" : "");
+      this.dom.potPanel.classList.toggle("optimal", pot.mode === "optimal");
+      this.dom.potPanel.classList.toggle("overdrive", pot.mode === "overdrive");
+
+      // Precise Target Voltage & 3.0s Stability Indicator Lights (Green / Yellow)
+      const inTarget = Math.abs(pot.vOutKv - this.targetVoltageKv) <= this.targetToleranceKv;
+      const stabilized = this.stabilityLockFlash > 0;
+      const stabPct = stabilized ? 100 : Utils.clamp((this.stabilityTimer / this.stabilityRequired) * 100, 0, 100);
+
+      this.dom.targetVoltVal.textContent = `${this.targetVoltageKv.toFixed(1)} kV`;
+      this.dom.stabilityTimerVal.textContent = stabilized
+        ? "3.0 / 3.0s"
+        : `${this.stabilityTimer.toFixed(1)} / ${this.stabilityRequired.toFixed(1)}s`;
+      this.dom.stabilityFill.style.width = `${Math.round(stabPct)}%`;
+
+      // Green & Yellow Light states:
+      // - Stabilized (3.0s completed): Green SOLID ON, Yellow OFF
+      // - Holding inside ±2.0 kV (< 3.0s): Green PULSING + Yellow ON (stabilizing)
+      // - Outside target: Yellow SOLID ON, Green OFF
+      this.dom.stabGreenLed.classList.toggle("active", stabilized || inTarget);
+      this.dom.stabGreenLed.classList.toggle("pulse", !stabilized && inTarget);
+      this.dom.stabYellowLed.classList.toggle("active", !stabilized);
+
+      this.dom.stabStateText.textContent = stabilized
+        ? "STABILIZED!"
+        : inTarget
+          ? "HOLDING..."
+          : "TUNING";
+      this.dom.potPanel.classList.toggle("in-target", !stabilized && inTarget);
+      this.dom.potPanel.classList.toggle("stabilized", stabilized);
+
+      pot.draw(this.targetVoltageKv, inTarget, stabilized);
+
+      // Immediately refresh twin motor supplied V/I when wiper moves (even while paused)
+      if (this.twinMotors && this.state === "PAUSED") {
+        this.twinMotors.update(0, pot.vOutKv, this.motors.leftLoad, this.motors.rightLoad, false);
+        this.dom.motorLeftVI.textContent = `${this.twinMotors.leftKv.toFixed(1)}kV \u00B7 ${this.twinMotors.leftCurrentA.toFixed(2)}A`;
+        this.dom.motorRightVI.textContent = `${this.twinMotors.rightKv.toFixed(1)}kV \u00B7 ${this.twinMotors.rightCurrentA.toFixed(2)}A`;
+        this.twinMotors.draw(false, this.motors.leftHeat > 0.68, this.motors.rightHeat > 0.68);
+      }
+    }
+
+    _updateTelemetry(dt, isFiring) {
+      // Dynamic voltage derived from Sanctum baseline + obelisk charges, active links, firing draw & overload
+      let chargeSum = 0;
+      for (const ob of this.obelisks) chargeSum += ob.charge;
+      const avgCharge = this.obelisks.length ? chargeSum / this.obelisks.length : 0;
+      const baseKv = 18.0 + avgCharge * 0.42 + this.links.length * 11.5;
+      const fireDraw = isFiring ? 6.5 : 0;
+      const overloadBoost = this.overloadActiveTimer > 0 ? 48 : 0;
+      const stormSpike = this.alertFlashTimer > 0 ? 18 : 0;
+      const ripple = (this.links.length > 0 || isFiring) ? Math.sin(performance.now() * 0.028) * 3.8 + Utils.rand(-2.2, 2.2) : Math.sin(performance.now() * 0.01) * 0.8;
+      const targetKv = Utils.clamp(baseKv + fireDraw + overloadBoost + stormSpike + ripple, 0, 125);
+      this.voltageKv = Utils.lerp(this.voltageKv, targetKv, Math.min(1, dt * 10));
+
+      this.waveSampleTimer -= dt;
+      if (this.waveSampleTimer <= 0) {
+        this.waveSampleTimer = 0.055;
+        this.voltageHistory.shift();
+        this.voltageHistory.push(this.voltageKv);
+      }
+
+      // Twin Motor differential load & thermal simulation from player skimmer physics
+      const speedNorm = Utils.clamp(Math.hypot(this.player.vx, this.player.vy) / CONFIG.PLAYER.maxSpeed, 0, 1);
+      let dAngle = this.player.angle - this.motors.prevAngle;
+      while (dAngle > Math.PI) dAngle -= Math.PI * 2;
+      while (dAngle < -Math.PI) dAngle += Math.PI * 2;
+      this.motors.prevAngle = this.player.angle;
+      const turnTorque = Utils.clamp((dAngle / Math.max(dt, 0.016)) * 0.08, -0.35, 0.35);
+
+      const fireLoad = isFiring ? 0.14 : 0;
+      let targetL = this.player.dashTimer > 0 ? 1.0 : Utils.clamp(0.1 + speedNorm * 0.72 + fireLoad + Math.max(0, turnTorque), 0.08, 1);
+      let targetR = this.player.dashTimer > 0 ? 1.0 : Utils.clamp(0.1 + speedNorm * 0.72 + fireLoad + Math.max(0, -turnTorque), 0.08, 1);
+
+      this.motors.leftLoad = Utils.lerp(this.motors.leftLoad, targetL, Math.min(1, dt * 12));
+      this.motors.rightLoad = Utils.lerp(this.motors.rightLoad, targetR, Math.min(1, dt * 12));
+
+      const heatRateL = (this.motors.leftLoad > 0.78 || this.potentiometer.alpha > 0.75) ? 0.34 : -0.22;
+      const heatRateR = (this.motors.rightLoad > 0.78 || this.potentiometer.alpha > 0.75) ? 0.34 : -0.22;
+      this.motors.leftHeat = Utils.clamp(this.motors.leftHeat + heatRateL * dt, 0, 1);
+      this.motors.rightHeat = Utils.clamp(this.motors.rightHeat + heatRateR * dt, 0, 1);
+
+      // Update spinning twin motor turbine mechanisms powered by live potentiometer Vout
+      this.twinMotors.update(
+        dt,
+        this.potentiometer.vOutKv,
+        this.motors.leftLoad,
+        this.motors.rightLoad,
+        this.player.dashTimer > 0
+      );
+    }
+
+    _pickNextTargetVoltage() {
+      // Pick an achievable target inside 35%-75% of current bus Vin so it's always reachable
+      const vIn = Math.max(36, this.voltageKv);
+      const minV = Math.max(16, vIn * 0.35);
+      const maxV = Math.min(48, vIn * 0.78);
+      let next = Math.round(Utils.rand(minV, maxV) * 2) / 2;
+      if (Math.abs(next - this.targetVoltageKv) < 3.5) {
+        next = Math.round(((minV + maxV) * 0.5) * 2) / 2;
+      }
+      this.targetVoltageKv = Utils.clamp(next, 16.0, 48.0);
+    }
+
+    _updateStability(dt) {
+      if (this.stabilityLockFlash > 0) {
+        this.stabilityLockFlash -= dt;
+        if (this.stabilityLockFlash <= 0) {
+          this.stabilityLockFlash = 0;
+          this.stabilityTimer = 0;
+          this._pickNextTargetVoltage();
+        }
+        return;
+      }
+
+      const err = Math.abs(this.potentiometer.vOutKv - this.targetVoltageKv);
+      if (err <= this.targetToleranceKv) {
+        this.stabilityTimer = Math.min(this.stabilityRequired, this.stabilityTimer + dt);
+        if (this.stabilityTimer >= this.stabilityRequired) {
+          // 3.0 seconds of precise target voltage stability achieved!
+          this.stabilityLocksCount++;
+          this.stabilityLockFlash = 1.25;
+          this.audio.playStabilityLock();
+          this._addScore(250, this.player.x, this.player.y - 38, true, "STABLE +");
+          this._addOverloadCharge(25);
+          this._bumpCombo(1);
+          this.particles.spawnRing(this.player.x, this.player.y, 14, 96, "#49f57c", 4, 0.45);
+          this.particles.spawnText(CONFIG.ARENA.cx, CONFIG.ARENA.cy - 68, "VOLTAGE STABILIZED! (3.0s)", "#7dff9e", 21, 1.2);
+        }
+      } else {
+        // Gentle decay if wiper drifts outside ±2.0 kV tolerance
+        this.stabilityTimer = Math.max(0, this.stabilityTimer - dt * 1.35);
+      }
+    }
+
+    _triggerAlertEvent() {
+      this.alertTimer = this.alertDuration;
+      this.alertFlashTimer = 1.4;
+      this.audio.playWarning();
+      this.shakeMag = Math.max(this.shakeMag, 4);
+
+      if (this.state !== "PLAYING") return;
+
+      // Spawn a telegraphed storm strike hazard (and in early sectors a voltage surge pulse)
+      const hx = Utils.clamp(this.player.x + Utils.rand(-150, 150), CONFIG.ARENA.left + 60, CONFIG.ARENA.right - 60);
+      const hy = Utils.clamp(this.player.y + Utils.rand(-110, 110), CONFIG.ARENA.top + 60, CONFIG.ARENA.bottom - 60);
+      this.hazards.push(new StormHazard(hx, hy));
+      this._addOverloadCharge(10);
+      this.particles.spawnText(CONFIG.ARENA.cx, CONFIG.ARENA.top + 48, "STORM SURGE ALERT!", "#ffbe6b", 18, 1.15);
     }
 
     _render() {
@@ -3895,6 +5274,9 @@
 
       // Storm lightning telegraphs
       for (const h of this.hazards) h.draw(ctx);
+
+      // Sound-sensitive patrol sentries & visible detection radii
+      for (const s of this.sentries) s.draw(ctx);
 
       // Proximity charging tether from player to nearest uncharged obelisk
       if (this.state === "PLAYING") {
@@ -3945,6 +5327,11 @@
       for (const p of this.projectiles) p.draw(ctx);
       this.particles.draw(ctx);
 
+      // Eroding desert wind sandstorm veil & streaks (reduces visibility during gusts)
+      if (this.wind && this.wind.strength > 0.02) {
+        this._drawSandstormOverlay(ctx);
+      }
+
       // Brief impact / Overload screen flash
       if (this.screenFlash > 0.01) {
         ctx.fillStyle = `rgba(220, 250, 255, ${this.screenFlash * 0.55})`;
@@ -3955,6 +5342,103 @@
       if (this.state === "PLAYING" && !this.input.hasTouch) {
         this._drawReticle(ctx, this.input.mouseX, this.input.mouseY);
       }
+
+      ctx.restore();
+    }
+
+    _updateDesertWind(dt) {
+      const w = this.wind;
+      if (!w) return;
+
+      if (!w.active) {
+        w.strength = Math.max(0, w.strength - dt * 0.8);
+        w.timer -= dt;
+        if (w.timer <= 0) {
+          w.active = true;
+          w.elapsed = 0;
+          w.duration = Utils.rand(4.0, 5.4);
+          w.dir = Math.random() < 0.5 ? 1 : -1;
+          this.particles.spawnText(
+            CONFIG.ARENA.cx,
+            CONFIG.ARENA.top + 32,
+            w.dir > 0 ? "DESERT GUST \u2192" : "\u2190 DESERT GUST",
+            "#f5c878",
+            17,
+            1.1
+          );
+        }
+      } else {
+        w.elapsed += dt;
+        const t = w.elapsed / w.duration;
+        if (t >= 1) {
+          w.active = false;
+          w.strength = 0;
+          w.timer = Utils.rand(7.5, 11.5);
+        } else {
+          // Smooth bell-shaped gust envelope: rises, peaks, fades
+          w.strength = Math.sin(t * Math.PI);
+          // Physically push the potentiometer wiper during gusts (unless player is dragging it)
+          if (this.potentiometer && !this.potentiometer.dragging && w.strength > 0.18) {
+            this.potentiometer.adjustBy(w.dir * w.strength * 0.085 * dt);
+          }
+        }
+      }
+
+      // Move wind-blown sand grain streaks
+      if (w.strength > 0.02) {
+        const speedMult = 0.4 + w.strength * 1.1;
+        for (const g of w.grains) {
+          g.x += w.dir * g.spd * speedMult * dt;
+          g.y += g.spd * 0.12 * speedMult * dt;
+          if (w.dir > 0 && g.x - g.len > CONFIG.WIDTH) {
+            g.x = -g.len;
+            g.y = Math.random() * CONFIG.HEIGHT;
+          } else if (w.dir < 0 && g.x + g.len < 0) {
+            g.x = CONFIG.WIDTH + g.len;
+            g.y = Math.random() * CONFIG.HEIGHT;
+          }
+          if (g.y > CONFIG.HEIGHT + 20) {
+            g.y = -10;
+          }
+        }
+      }
+    }
+
+    _drawSandstormOverlay(ctx) {
+      const w = this.wind;
+      const s = w.strength;
+      ctx.save();
+
+      // Sandstorm haze reducing visibility proportionally to gust strength
+      const haze = ctx.createLinearGradient(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+      haze.addColorStop(0, `rgba(186, 126, 62, ${(s * 0.34).toFixed(3)})`);
+      haze.addColorStop(0.5, `rgba(218, 162, 92, ${(s * 0.42).toFixed(3)})`);
+      haze.addColorStop(1, `rgba(148, 92, 46, ${(s * 0.36).toFixed(3)})`);
+      ctx.fillStyle = haze;
+      ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+
+      // Angled wind-driven sand grain streaks
+      ctx.lineCap = "round";
+      for (const g of w.grains) {
+        ctx.strokeStyle = `rgba(255, 224, 168, ${(g.alpha * s).toFixed(3)})`;
+        ctx.lineWidth = g.w;
+        ctx.beginPath();
+        ctx.moveTo(g.x, g.y);
+        ctx.lineTo(g.x - w.dir * g.len, g.y - g.len * 0.12);
+        ctx.stroke();
+      }
+
+      // Subtle gust direction chip near top-center
+      ctx.globalAlpha = Math.min(1, s * 1.4);
+      ctx.font = '700 11px "Consolas", monospace';
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(28, 18, 14, 0.72)";
+      ctx.fillRect(CONFIG.ARENA.cx - 64, CONFIG.ARENA.top - 24, 128, 18);
+      ctx.strokeStyle = "rgba(245, 200, 120, 0.65)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(CONFIG.ARENA.cx - 64, CONFIG.ARENA.top - 24, 128, 18);
+      ctx.fillStyle = "#ffe5a2";
+      ctx.fillText(w.dir > 0 ? "WIND GUST \u2192" : "\u2190 WIND GUST", CONFIG.ARENA.cx, CONFIG.ARENA.top - 11);
 
       ctx.restore();
     }
