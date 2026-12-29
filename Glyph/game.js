@@ -903,12 +903,14 @@
 
       const presets = [
         {
-          name: "SUN-BLEACHED DUNES",
-          sky: ["#1a1b30", "#65332f", "#c9743c", "#ecb264"],
+          name: "SILENT MONOLITH",
+          sky: ["#161b30", "#4f323b", "#ba7444", "#ebb86e"],
           targetKills: 18,
           spawnInterval: 1.55,
           linkRange: 490,
           stormRate: 0,
+          windEnabled: false,
+          isTutorial: true,
           pool: ["scarab", "scarab", "scarab", "skimmer"],
           boss: false,
           obelisks: [
@@ -5383,6 +5385,11 @@
         this._drawSandstormOverlay(ctx);
       }
 
+      // Silent Monolith voltage division teaching banner
+      if (this.state === "PLAYING" && this.sector && this.sector.isTutorial) {
+        this._drawTutorialBanner(ctx);
+      }
+
       // Brief impact / Overload screen flash
       if (this.screenFlash > 0.01) {
         ctx.fillStyle = `rgba(220, 250, 255, ${this.screenFlash * 0.55})`;
@@ -5400,6 +5407,13 @@
     _updateDesertWind(dt) {
       const w = this.wind;
       if (!w) return;
+
+      // Completely disable wind hazard on Silent Monolith (and any sector with windEnabled: false)
+      if (this.sector && this.sector.windEnabled === false) {
+        w.active = false;
+        w.strength = 0;
+        return;
+      }
 
       if (!w.active) {
         w.strength = Math.max(0, w.strength - dt * 0.8);
@@ -5491,6 +5505,29 @@
       ctx.fillStyle = "#ffe5a2";
       ctx.fillText(w.dir > 0 ? "WIND GUST \u2192" : "\u2190 WIND GUST", CONFIG.ARENA.cx, CONFIG.ARENA.top - 11);
 
+      ctx.restore();
+    }
+
+    _drawTutorialBanner(ctx) {
+      const cx = CONFIG.ARENA.cx;
+      const y = CONFIG.ARENA.top - 24;
+      const done = this.stabilityLocksCount > 0;
+      const msg = done
+        ? "SILENT MONOLITH  \u2022  RESONANCE LEARNED  \u2022  NO WIND HAZARD"
+        : "SILENT MONOLITH  \u2022  Vout = Vin \u00D7 R2 / (R1 + R2)  \u2022  ALIGN WIPER [ / ] & HOLD 3.0s";
+
+      ctx.save();
+      ctx.font = '700 10.5px "Consolas", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const tw = ctx.measureText(msg).width + 26;
+      ctx.fillStyle = "rgba(18, 12, 20, 0.78)";
+      ctx.fillRect(cx - tw / 2, y, tw, 20);
+      ctx.strokeStyle = done ? "rgba(73, 245, 124, 0.7)" : "rgba(243, 190, 104, 0.65)";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(cx - tw / 2, y, tw, 20);
+      ctx.fillStyle = done ? "#8affaa" : "#ffe6a3";
+      ctx.fillText(msg, cx, y + 10.5);
       ctx.restore();
     }
 
