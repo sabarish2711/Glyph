@@ -920,12 +920,18 @@
           ]
         },
         {
-          name: "TWIN PILLARS OF SOL",
-          sky: ["#1c1732", "#753232", "#d86c3b", "#f0a957"],
+          name: "STORM OBELISKS",
+          sky: ["#12162b", "#402642", "#9e4a3d", "#e39d52"],
           targetKills: 26,
           spawnInterval: 1.35,
           linkRange: 410,
-          stormRate: 0,
+          stormRate: 6.5,
+          windEnabled: true,
+          windMult: 1.55,
+          sentrySpeedMult: 1.38,
+          sentryRadiusBonus: 26,
+          sentryAlertMult: 1.35,
+          voltageToleranceKv: 1.2,
           pool: ["scarab", "scarab", "skimmer", "skimmer", "bastion"],
           boss: false,
           obelisks: [
@@ -3510,7 +3516,7 @@
       this.waveRing = 0;
     }
 
-    update(dt, wiperNoise, wiperSpeed, player, onAlert, onFullDetect) {
+    update(dt, wiperNoise, wiperSpeed, player, onAlert, onFullDetect, alertMult = 1.0) {
       this.pulsePhase += dt * 3.4;
       this.sweepAngle = (this.sweepAngle + dt * (this.state === "ALERT" ? 3.2 : 1.15)) % (Math.PI * 2);
       if (this.cooldown > 0) this.cooldown -= dt;
@@ -3548,7 +3554,7 @@
 
       const triggered = noiseFactor > 0.22 || (distPlayer < this.radius && speedFactor > 0.55);
       if (triggered) {
-        const gain = (noiseFactor * 0.55 + speedFactor * 0.38) * distFactor;
+        const gain = (noiseFactor * 0.55 + speedFactor * 0.38) * distFactor * alertMult;
         this.alertness = Utils.clamp(this.alertness + gain * dt, 0, 1);
         this.waveRing = Math.max(this.waveRing, 0.85);
       } else {
@@ -4319,6 +4325,20 @@
       this.boss = null;
       this.prevLinkKeys.clear();
 
+      // Apply per-sector voltage precision & sentry difficulty tuning
+      this.targetToleranceKv = this.sector.voltageToleranceKv || 2.0;
+      if (this.sentries) {
+        const spdMult = this.sector.sentrySpeedMult || 1.0;
+        const rBonus = this.sector.sentryRadiusBonus || 0;
+        for (const s of this.sentries) {
+          s.speed = 68 * spdMult;
+          s.baseRadius = 148 + rBonus;
+          s.radius = s.baseRadius;
+          s.alertness = 0;
+          s.state = "PATROL";
+        }
+      }
+
       this.obelisks = this.sector.obelisks.map((o, i) => new Obelisk(o.x, o.y, o.glyph, i));
 
       if (isMenuDemo) {
@@ -4820,7 +4840,8 @@
           },
           () => {
             detectedLost = true;
-          }
+          },
+          this.sector.sentryAlertMult || 1.0
         );
       }
       if (detectedLost && this.state === "PLAYING") {
@@ -5415,6 +5436,8 @@
         return;
       }
 
+      const windMult = (this.sector && this.sector.windMult) ? this.sector.windMult : 1.0;
+
       if (!w.active) {
         w.strength = Math.max(0, w.strength - dt * 0.8);
         w.timer -= dt;
@@ -5438,13 +5461,13 @@
         if (t >= 1) {
           w.active = false;
           w.strength = 0;
-          w.timer = Utils.rand(7.5, 11.5);
+          w.timer = Utils.rand(7.5, 11.5) / windMult;
         } else {
           // Smooth bell-shaped gust envelope: rises, peaks, fades
           w.strength = Math.sin(t * Math.PI);
           // Physically push the potentiometer wiper during gusts (unless player is dragging it)
           if (this.potentiometer && !this.potentiometer.dragging && w.strength > 0.18) {
-            this.potentiometer.adjustBy(w.dir * w.strength * 0.085 * dt);
+            this.potentiometer.adjustBy(w.dir * w.strength * 0.085 * windMult * dt);
           }
         }
       }
