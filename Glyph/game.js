@@ -66,7 +66,8 @@
     STORAGE_KEY_HIGH: "obelisk_voltage_high_score_v1",
     STORAGE_KEY_MUTE: "obelisk_voltage_muted_v1",
     STORAGE_KEY_DIFF: "obelisk_voltage_diff_v1",
-    STORAGE_KEY_FX: "obelisk_voltage_fx_v1"
+    STORAGE_KEY_FX: "obelisk_voltage_fx_v1",
+    STORAGE_KEY_PROGRESS: "obelisk_voltage_progress_v1"
   };
 
   const DIFFICULTIES = {
@@ -192,6 +193,44 @@
       } catch {
         // Ignore
       }
+    },
+    getProgress() {
+      const fallback = { unlockedLevel: 1, levels: {} };
+      try {
+        const raw = localStorage.getItem(CONFIG.STORAGE_KEY_PROGRESS);
+        if (!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object") return fallback;
+        return {
+          unlockedLevel: Utils.clamp(parseInt(parsed.unlockedLevel, 10) || 1, 1, 5),
+          levels: parsed.levels && typeof parsed.levels === "object" ? parsed.levels : {}
+        };
+      } catch {
+        return fallback;
+      }
+    },
+    saveProgress(progress) {
+      try {
+        localStorage.setItem(CONFIG.STORAGE_KEY_PROGRESS, JSON.stringify(progress));
+      } catch {
+        // Ignore
+      }
+    },
+    recordSectorClear(sectorNum, elapsedSec, precisionPct, maxAlertPct) {
+      const prog = Storage.getProgress();
+      if (sectorNum < 5) {
+        prog.unlockedLevel = Math.max(prog.unlockedLevel, sectorNum + 1);
+      }
+      const key = String(sectorNum);
+      const prev = prog.levels[key] || {};
+      prog.levels[key] = {
+        cleared: true,
+        bestTime: prev.bestTime != null ? Math.min(prev.bestTime, elapsedSec) : elapsedSec,
+        bestPrecision: prev.bestPrecision != null ? Math.max(prev.bestPrecision, precisionPct) : precisionPct,
+        minMaxAlert: prev.minMaxAlert != null ? Math.min(prev.minMaxAlert, maxAlertPct) : maxAlertPct
+      };
+      Storage.saveProgress(prog);
+      return prog;
     }
   };
 
@@ -3762,6 +3801,13 @@
       this.stabilityLockFlash = 0;
       this.stabilityLocksCount = 0;
 
+      // Saved Level Unlock Progression & Per-Level Metrics
+      this.progress = Storage.getProgress();
+      this.sectorElapsedSec = 0;
+      this.precisionInTime = 0;
+      this.precisionTotalTime = 0;
+      this.sectorMaxAlertPct = 0;
+
       // Sound-sensitive patrol sentries guarding the Sandstone Monolith Court
       this.sentries = [
         new SoundSentry([
@@ -3954,18 +4000,30 @@
     _buildSectorGrid() {
       this.dom.sectorGrid.innerHTML = "";
       this.sectorCardEls = [];
+      const unlocked = this.progress ? this.progress.unlockedLevel : 1;
       for (let i = 1; i <= 5; i++) {
         const def = SectorManager.getDefinition(i);
+        const locked = i > unlocked;
+        const stats = this.progress && this.progress.levels ? this.progress.levels[String(i)] : null;
+        const metaLine = locked
+          ? "LOCKED"
+          : stats && stats.cleared
+            ? `${Math.round(stats.bestTime)}s \u00B7 ${Math.round(stats.bestPrecision)}% \u00B7 !${Math.round(stats.minMaxAlert)}%`
+            : (def.boss ? "BOSS" : def.obelisks.length + " OBELISKS");
+
         const btn = document.createElement("button");
         btn.type = "button";
+        btn.disabled = locked;
         btn.className = "sector-card" + (i === this.selectedStartSector ? " selected" : "");
+        if (locked) btn.style.opacity = "0.45";
         btn.innerHTML = `
           <span class="sector-roman">${Utils.toRoman(i)}</span>
           <span class="sector-title-sm">${def.name}</span>
-          <span class="sector-meta">${def.boss ? "BOSS" : def.obelisks.length + " OBELISKS"}</span>
+          <span class="sector-meta">${metaLine}</span>
         `;
-        btn.addEventListener("mouseenter", () => this.audio.playMenuHover());
+        btn.addEventListener("mouseenter", () => { if (!locked) this.audio.playMenuHover(); });
         btn.addEventListener("click", () => {
+          if (locked) return;
           this.audio.unlock();
           this.audio.playMenuClick();
           this.selectedStartSector = i;
@@ -4314,6 +4372,10 @@
       this.sectorNum = num;
       this.sector = SectorManager.getDefinition(num);
       this.sectorKills = 0;
+      this.sectorElapsedSec = 0;
+      this.precisionInTime = 0;
+      this.precisionTotalTime = 0;
+      this.sectorMaxAlertPct = 0;
       this.spawnTimer = 0.7;
       this.stormTimer = this.sector.stormRate || 99;
       this.overloadActiveTimer = 0;
@@ -4816,6 +4878,13 @@
       this.potentiometer.update(dt, this.voltageKv);
       this._updateStability(dt);
 
+      // Track per-sector elapsed time, precision %, and peak sentry alert %
+      this.sectorElapsedSec += dt;
+      this.precisionTotalTime += dt;
+      if (Math.abs(this.potentiometer.vOutKv - this.targetVoltageKv) <= this.targetToleranceKv) {
+        this.precisionInTime += dt;
+      }
+
       // Patrol sound-sensitive sentries (calculate alert from noise, distance & speed; lose at 100%)
       let detectedLost = false;
       for (const s of this.sentries) {
@@ -4843,6 +4912,8 @@
           },
           this.sector.sentryAlertMult || 1.0
         );
+        const pctNow = Math.round(s.alertness * 100);
+        if (pctNow > this.sectorMaxAlertPct) this.sectorMaxAlertPct = pctNow;
       }
       if (detectedLost && this.state === "PLAYING") {
         this.audio.playGameOver();
@@ -4995,6 +5066,16 @@
       if (sectorCleared) {
         this.audio.playSectorClear();
         this._addScore(500 * this.sectorNum, null, null, false);
+        const precisionPct = this.precisionTotalTime > 0
+          ? Math.round((this.precisionInTime / this.precisionTotalTime) * 100)
+          : 0;
+        this.progress = Storage.recordSectorClear(
+          this.sectorNum,
+          this.sectorElapsedSec,
+          precisionPct,
+          this.sectorMaxAlertPct
+        );
+        this._buildSectorGrid();
         if (this.sectorNum === 5) {
           this._populateSummary(this.dom.victoryStats);
           this._setState("VICTORY");
