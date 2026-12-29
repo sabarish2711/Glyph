@@ -1009,7 +1009,7 @@
       this.y = y;
       this.glyphIndex = glyphIndex;
       this.radius = CONFIG.OBELISK.baseRadius;
-      this.charge = 32; // start partially awakened so players immediately see glow
+      this.charge = 55; // start partially awakened so both twin motors power up right away
       this.charged = false;
       this.pulse = Math.random() * Math.PI * 2;
       this.flashTimer = 0;
@@ -2824,7 +2824,7 @@
       this.ctx = canvas ? canvas.getContext("2d") : null;
       this.onChange = typeof onChange === "function" ? onChange : null;
       this.totalKOhm = totalKOhm; // R_total = 10.00 kΩ (10,000 Ω)
-      this.alpha = 0.5;           // Wiper tap ratio: 0.00 (GND) .. 1.00 (+Vin)
+      this.alpha = 0.55;          // Wiper tap ratio: 0.00 (GND) .. 1.00 (+Vin)
       this.dragging = false;
       this.hovering = false;
       this.clampedEdge = 0;       // -1 = hit GND stop, +1 = hit +Vin stop, 0 = free
@@ -2922,7 +2922,7 @@
         activePointerId = pointerId;
         this.canvas.classList.add("is-dragging");
         if (pointerId !== null && this.canvas.setPointerCapture) {
-          try { this.canvas.setPointerCapture(pointerId); } catch {}
+          try { this.canvas.setPointerCapture(pointerId); } catch { }
         }
         this._setAlphaFromClientX(clientX);
       };
@@ -3195,6 +3195,250 @@
   }
 
   /* ========================================================================
+     11c. TWIN MOTOR MECHANISM — Spinning Turbines & Required V / I Physics
+     ======================================================================== */
+  class TwinMotorMechanism {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas ? canvas.getContext("2d") : null;
+
+      // Exact motor electrical ratings (Ohm's Law: Rm = Vreq / Ireq = 10.0 kΩ)
+      this.reqVoltageKv = 20.0;
+      this.reqCurrentA = 2.0;
+      this.windingKOhm = 10.0;
+
+      this.leftAngle = 0;
+      this.rightAngle = 0.52;
+      this.leftSpeed = 0;
+      this.rightSpeed = 0;
+      this.leftKv = 0;
+      this.rightKv = 0;
+      this.leftCurrentA = 0;
+      this.rightCurrentA = 0;
+      this.leftPowered = false;
+      this.rightPowered = false;
+      this.flowOffset = 0;
+      this.time = 0;
+    }
+
+    update(dt, vOutKv, leftLoad, rightLoad, isBoosting) {
+      this.time += dt;
+      // Differential bus distribution: steering/dash slightly trims torque between L and R
+      const boostKv = isBoosting ? 12.0 : 0;
+      const diffBiasL = Utils.clamp(0.94 + leftLoad * 0.14, 0.9, 1.14);
+      const diffBiasR = Utils.clamp(0.94 + rightLoad * 0.14, 0.9, 1.14);
+
+      this.leftKv = Math.max(0, vOutKv * diffBiasL + boostKv);
+      this.rightKv = Math.max(0, vOutKv * diffBiasR + boostKv);
+
+      // Exact Ohm's Law motor winding current: I = V / R_m (kV / kΩ = A)
+      this.leftCurrentA = this.leftKv / this.windingKOhm;
+      this.rightCurrentA = this.rightKv / this.windingKOhm;
+
+      this.leftPowered = this.leftKv >= this.reqVoltageKv && this.leftCurrentA >= this.reqCurrentA;
+      this.rightPowered = this.rightKv >= this.reqVoltageKv && this.rightCurrentA >= this.reqCurrentA;
+
+      // Rotor angular velocity scales smoothly with supplied voltage ratio
+      const ratioL = Utils.clamp(this.leftKv / this.reqVoltageKv, 0, 1.65);
+      const ratioR = Utils.clamp(this.rightKv / this.reqVoltageKv, 0, 1.65);
+      const targetSpeedL = this.leftKv < 1.5 ? 0 : (3.5 + ratioL * 11.5) * (isBoosting ? 1.55 : 1);
+      const targetSpeedR = this.rightKv < 1.5 ? 0 : (3.5 + ratioR * 11.5) * (isBoosting ? 1.55 : 1);
+
+      this.leftSpeed = Utils.lerp(this.leftSpeed, targetSpeedL, Math.min(1, dt * 6.5));
+      this.rightSpeed = Utils.lerp(this.rightSpeed, targetSpeedR, Math.min(1, dt * 6.5));
+
+      // Counter-rotating balanced desert drive turbines
+      this.leftAngle = (this.leftAngle + this.leftSpeed * dt) % (Math.PI * 2);
+      this.rightAngle = (this.rightAngle - this.rightSpeed * dt) % (Math.PI * 2);
+
+      const avgCurr = (this.leftCurrentA + this.rightCurrentA) * 0.5;
+      this.flowOffset = (this.flowOffset + dt * (12 + avgCurr * 14)) % 14;
+    }
+
+    draw(isBoosting, leftWarm, rightWarm) {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const w = this.canvas.width;
+      const h = this.canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const lx = 64;
+      const rx = 184;
+      const cy = 32;
+      const busY = h - 7;
+
+      // Power bus conduit linking Potentiometer Vout to BOTH twin motors
+      const busPowered = this.leftPowered && this.rightPowered;
+      const busColor = isBoosting ? "#ffe48f" : busPowered ? "#57f0ff" : (this.leftKv > 2 ? "#f0a957" : "#5a4236");
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(0,0,0,0.5)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(lx, cy + 20);
+      ctx.lineTo(lx, busY);
+      ctx.lineTo(rx, busY);
+      ctx.lineTo(rx, cy + 20);
+      ctx.stroke();
+
+      ctx.strokeStyle = busColor;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(lx, cy + 20);
+      ctx.lineTo(lx, busY);
+      ctx.lineTo(rx, busY);
+      ctx.lineTo(rx, cy + 20);
+      ctx.stroke();
+
+      // Animated current pulse beads feeding L and R motors from center junction
+      if (this.leftKv > 2 || this.rightKv > 2) {
+        const cx = w / 2;
+        ctx.fillStyle = isBoosting ? "#fff8d6" : "#d8fdff";
+        for (let i = 0; i < 4; i++) {
+          const d = (i * 14 + this.flowOffset) % 60;
+          ctx.beginPath();
+          ctx.arc(cx - d, busY, 1.8, 0, Math.PI * 2);
+          ctx.arc(cx + d, busY, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Center bus junction badge
+      ctx.fillStyle = "#1c1318";
+      ctx.strokeStyle = busColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(w / 2, busY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Draw tiny gear linkage bridge between both motor housings
+      ctx.strokeStyle = "rgba(224, 169, 87, 0.28)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(lx + 28, cy);
+      ctx.lineTo(rx - 28, cy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Draw center status glyph
+      ctx.font = '700 7.5px "Consolas", monospace';
+      ctx.textAlign = "center";
+      ctx.fillStyle = busColor;
+      ctx.fillText(isBoosting ? "BOOST" : busPowered ? "DUAL PWR" : "LOW BUS", w / 2, cy - 10);
+      ctx.fillStyle = "#e0c292";
+      ctx.fillText(`${(this.leftCurrentA + this.rightCurrentA).toFixed(2)}A TOT`, w / 2, cy + 12);
+
+      // Render both spinning turbine motor mechanisms
+      this._drawMotorUnit(ctx, lx, cy, this.leftAngle, this.leftPowered, isBoosting, leftWarm, this.leftKv, "L");
+      this._drawMotorUnit(ctx, rx, cy, this.rightAngle, this.rightPowered, isBoosting, rightWarm, this.rightKv, "R");
+      ctx.restore();
+    }
+
+    _drawMotorUnit(ctx, cx, cy, angle, powered, boosting, warm, kv, label) {
+      const rOuter = 24;
+      const rRotor = 16;
+
+      // Ambient stator glow
+      if (kv > 2) {
+        const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, rOuter + 12);
+        const col = boosting
+          ? "rgba(255, 224, 128, 0.55)"
+          : powered
+            ? "rgba(87, 240, 255, 0.45)"
+            : warm
+              ? "rgba(255, 110, 82, 0.35)"
+              : "rgba(240, 169, 87, 0.28)";
+        g.addColorStop(0, col);
+        g.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rOuter + 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Outer brass stator housing
+      ctx.fillStyle = "#221619";
+      ctx.strokeStyle = boosting ? "#ffe599" : powered ? "#57f0ff" : warm ? "#ff7b6b" : "#b58344";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // 6 copper stator field coil poles
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const px = cx + Math.cos(a) * (rOuter - 4);
+        const py = cy + Math.sin(a) * (rOuter - 4);
+        ctx.fillStyle = powered ? (i % 2 === 0 ? "#4be8ff" : "#f0a957") : "#7a4c2a";
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Inner spinning rotor mechanism (6 turbine blades + armature spokes)
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+
+      const bladeColor = boosting ? "#fff5c4" : powered ? "#9af8ff" : kv > 2 ? "#f4c278" : "#6b5446";
+      ctx.fillStyle = bladeColor;
+      ctx.strokeStyle = "rgba(18, 12, 16, 0.7)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 6; i++) {
+        ctx.save();
+        ctx.rotate((i / 6) * Math.PI * 2);
+        ctx.beginPath();
+        ctx.moveTo(0, -3.2);
+        ctx.lineTo(rRotor - 2, -5.2);
+        ctx.lineTo(rRotor, 0);
+        ctx.lineTo(rRotor - 4, 3.2);
+        ctx.lineTo(0, 3.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Inner rotor ring
+      ctx.strokeStyle = boosting ? "#ffd15c" : powered ? "#18a8d8" : "#5c4230";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Rotating commutator spark arcs when running at full power
+      if (powered && Math.sin(this.time * 28 + (label === "L" ? 0 : 1.7)) > 0.35) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(rRotor - 1, -2);
+        ctx.lineTo(rRotor + 3, 0);
+        ctx.lineTo(rRotor - 1, 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Center axle hub with motor tag
+      ctx.fillStyle = "#191117";
+      ctx.strokeStyle = "#f2c67c";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 7.5px "Consolas", monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = boosting ? "#ffe699" : powered ? "#57f0ff" : "#f0cb88";
+      ctx.fillText(label, cx, cy + 0.5);
+    }
+  }
+
+  /* ========================================================================
      12. GAME ENGINE — Main loop, state machine, collision, arcs, HUD sync
      ======================================================================== */
   class GameEngine {
@@ -3268,6 +3512,7 @@
       this.dpr = 1;
 
       this._cacheDOM();
+      this.twinMotors = new TwinMotorMechanism(this.dom.motorsCanvas);
       this.potentiometer = new PotentiometerDivider(this.dom.potCanvas, 10, () => {
         this.input.mouseDown = false;
         this._syncPotentiometerHUD();
@@ -3316,13 +3561,16 @@
         voltageFill: document.getElementById("voltageFill"),
 
         motorsPanel: document.getElementById("motorsPanel"),
+        motorsCanvas: document.getElementById("motorsCanvas"),
         motorSyncBadge: document.getElementById("motorSyncBadge"),
         motorLeftFill: document.getElementById("motorLeftFill"),
         motorLeftVal: document.getElementById("motorLeftVal"),
         motorLeftState: document.getElementById("motorLeftState"),
+        motorLeftVI: document.getElementById("motorLeftVI"),
         motorRightFill: document.getElementById("motorRightFill"),
         motorRightVal: document.getElementById("motorRightVal"),
         motorRightState: document.getElementById("motorRightState"),
+        motorRightVI: document.getElementById("motorRightVI"),
 
         alertPanel: document.getElementById("alertPanel"),
         alertStatus: document.getElementById("alertStatus"),
@@ -4479,41 +4727,52 @@
         isOverload ? "#ffe38f" : isVoltCrit ? "#ff6b6b" : "#57f0ff"
       );
 
-      // Twin Motor Status
+      // Twin Motor Status (powered live by Potentiometer Vout!)
+      const tm = this.twinMotors;
       const lPct = Math.round(this.motors.leftLoad * 100);
       const rPct = Math.round(this.motors.rightLoad * 100);
       const boosting = this.player.dashTimer > 0;
       const lWarm = this.motors.leftHeat > 0.68;
       const rWarm = this.motors.rightHeat > 0.68;
+      const bothPowered = tm.leftPowered && tm.rightPowered;
+
+      this.dom.motorsPanel.classList.toggle("powered", !boosting && bothPowered);
+      this.dom.motorsPanel.classList.toggle("boost", boosting);
 
       this.dom.motorLeftFill.style.width = `${lPct}%`;
       this.dom.motorRightFill.style.width = `${rPct}%`;
       this.dom.motorLeftVal.textContent = `${lPct}%`;
       this.dom.motorRightVal.textContent = `${rPct}%`;
+      this.dom.motorLeftVI.textContent = `${tm.leftKv.toFixed(1)}kV \u00B7 ${tm.leftCurrentA.toFixed(2)}A`;
+      this.dom.motorRightVI.textContent = `${tm.rightKv.toFixed(1)}kV \u00B7 ${tm.rightCurrentA.toFixed(2)}A`;
 
       this.dom.motorLeftFill.classList.toggle("boost", boosting);
       this.dom.motorRightFill.classList.toggle("boost", boosting);
       this.dom.motorLeftFill.classList.toggle("warm", !boosting && lWarm);
       this.dom.motorRightFill.classList.toggle("warm", !boosting && rWarm);
 
-      const lState = boosting ? "BOOST" : lWarm ? "WARM" : lPct > 28 ? "THRUST" : "IDLE";
-      const rState = boosting ? "BOOST" : rWarm ? "WARM" : rPct > 28 ? "THRUST" : "IDLE";
+      const lState = boosting ? "BOOST" : tm.leftKv < 1.5 ? "OFF" : tm.leftPowered ? "PWR" : "LOW";
+      const rState = boosting ? "BOOST" : tm.rightKv < 1.5 ? "OFF" : tm.rightPowered ? "PWR" : "LOW";
       this.dom.motorLeftState.textContent = lState;
       this.dom.motorRightState.textContent = rState;
-      this.dom.motorLeftState.className = "motor-state" + (boosting ? " boost" : lWarm ? " warm" : lPct > 28 ? " active" : "");
-      this.dom.motorRightState.className = "motor-state" + (boosting ? " boost" : rWarm ? " warm" : rPct > 28 ? " active" : "");
+      this.dom.motorLeftState.className = boosting ? "boost" : tm.leftPowered ? "powered" : tm.leftKv >= 1.5 ? "low" : "";
+      this.dom.motorRightState.className = boosting ? "boost" : tm.rightPowered ? "powered" : tm.rightKv >= 1.5 ? "low" : "";
 
-      const diff = Math.abs(lPct - rPct);
       if (boosting) {
         this.dom.motorSyncBadge.textContent = "BOOST";
         this.dom.motorSyncBadge.className = "motor-sync boost";
-      } else if (diff >= 12) {
-        this.dom.motorSyncBadge.textContent = "DIFF";
+      } else if (bothPowered) {
+        this.dom.motorSyncBadge.textContent = "BOTH ON";
+        this.dom.motorSyncBadge.className = "motor-sync";
+      } else if (tm.leftKv < 1.5 && tm.rightKv < 1.5) {
+        this.dom.motorSyncBadge.textContent = "OFF";
         this.dom.motorSyncBadge.className = "motor-sync diff";
       } else {
-        this.dom.motorSyncBadge.textContent = "SYNC";
-        this.dom.motorSyncBadge.className = "motor-sync";
+        this.dom.motorSyncBadge.textContent = "LOW V";
+        this.dom.motorSyncBadge.className = "motor-sync diff";
       }
+
+      tm.draw(boosting, lWarm, rWarm);
 
       // Alert Timer Control
       const secsLeft = Math.max(0, Math.ceil(this.alertTimer));
@@ -4564,14 +4823,22 @@
       this.dom.potPanel.classList.toggle("optimal", pot.mode === "optimal");
       this.dom.potPanel.classList.toggle("overdrive", pot.mode === "overdrive");
       pot.draw();
+
+      // Immediately refresh twin motor supplied V/I when wiper moves (even while paused)
+      if (this.twinMotors && this.state === "PAUSED") {
+        this.twinMotors.update(0, pot.vOutKv, this.motors.leftLoad, this.motors.rightLoad, false);
+        this.dom.motorLeftVI.textContent = `${this.twinMotors.leftKv.toFixed(1)}kV \u00B7 ${this.twinMotors.leftCurrentA.toFixed(2)}A`;
+        this.dom.motorRightVI.textContent = `${this.twinMotors.rightKv.toFixed(1)}kV \u00B7 ${this.twinMotors.rightCurrentA.toFixed(2)}A`;
+        this.twinMotors.draw(false, this.motors.leftHeat > 0.68, this.motors.rightHeat > 0.68);
+      }
     }
 
     _updateTelemetry(dt, isFiring) {
-      // Dynamic voltage derived from obelisk charges, active links, firing draw & overload
+      // Dynamic voltage derived from Sanctum baseline + obelisk charges, active links, firing draw & overload
       let chargeSum = 0;
       for (const ob of this.obelisks) chargeSum += ob.charge;
       const avgCharge = this.obelisks.length ? chargeSum / this.obelisks.length : 0;
-      const baseKv = avgCharge * 0.42 + this.links.length * 11.5;
+      const baseKv = 18.0 + avgCharge * 0.42 + this.links.length * 11.5;
       const fireDraw = isFiring ? 6.5 : 0;
       const overloadBoost = this.overloadActiveTimer > 0 ? 48 : 0;
       const stormSpike = this.alertFlashTimer > 0 ? 18 : 0;
@@ -4605,6 +4872,15 @@
       const heatRateR = (this.motors.rightLoad > 0.78 || this.potentiometer.alpha > 0.75) ? 0.34 : -0.22;
       this.motors.leftHeat = Utils.clamp(this.motors.leftHeat + heatRateL * dt, 0, 1);
       this.motors.rightHeat = Utils.clamp(this.motors.rightHeat + heatRateR * dt, 0, 1);
+
+      // Update spinning twin motor turbine mechanisms powered by live potentiometer Vout
+      this.twinMotors.update(
+        dt,
+        this.potentiometer.vOutKv,
+        this.motors.leftLoad,
+        this.motors.rightLoad,
+        this.player.dashTimer > 0
+      );
     }
 
     _triggerAlertEvent() {

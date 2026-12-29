@@ -91,11 +91,23 @@
               <div class="hull-pips" id="hullPips"></div>
             </div>
 
-            <!-- Twin Motor Status Panel -->
+            <!-- Twin Motor Status Panel (Powered by Potentiometer Vout) -->
             <div class="hud-panel hud-motors-panel" id="motorsPanel" aria-label="Twin Motor Status">
               <div class="motor-header">
                 <span class="hud-label">TWIN MOTORS</span>
+                <span class="motor-req-tag">REQ 20.0kV &middot; 2.00A</span>
                 <span class="motor-sync" id="motorSyncBadge">SYNC</span>
+              </div>
+              <canvas class="motors-canvas" id="motorsCanvas" width="248" height="66" aria-label="Animated spinning twin motor turbine mechanisms"></canvas>
+              <div class="motor-specs-row">
+                <div class="motor-spec-cell">
+                  <span class="ms-lbl">MTR-L <em id="motorLeftState">IDLE</em></span>
+                  <span class="ms-vi" id="motorLeftVI">0.0kV &middot; 0.00A</span>
+                </div>
+                <div class="motor-spec-cell">
+                  <span class="ms-lbl">MTR-R <em id="motorRightState">IDLE</em></span>
+                  <span class="ms-vi" id="motorRightVI">0.0kV &middot; 0.00A</span>
+                </div>
               </div>
               <div class="motor-row">
                 <span class="motor-tag">L</span>
@@ -103,7 +115,6 @@
                   <div class="motor-fill" id="motorLeftFill"></div>
                 </div>
                 <span class="motor-pct" id="motorLeftVal">0%</span>
-                <span class="motor-state" id="motorLeftState">IDLE</span>
               </div>
               <div class="motor-row">
                 <span class="motor-tag">R</span>
@@ -111,7 +122,6 @@
                   <div class="motor-fill" id="motorRightFill"></div>
                 </div>
                 <span class="motor-pct" id="motorRightVal">0%</span>
-                <span class="motor-state" id="motorRightState">IDLE</span>
               </div>
             </div>
           </div>
