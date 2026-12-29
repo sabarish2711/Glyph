@@ -2799,19 +2799,22 @@
      11b. POTENTIOMETER DIVIDER — Exact Voltage Division & Glowing Wiper
      ======================================================================== */
   class PotentiometerDivider {
-    constructor(canvas, totalKOhm = 10) {
+    constructor(canvas, totalKOhm = 10, onChange = null) {
       this.canvas = canvas;
       this.ctx = canvas ? canvas.getContext("2d") : null;
+      this.onChange = typeof onChange === "function" ? onChange : null;
       this.totalKOhm = totalKOhm; // R_total = 10.00 kΩ (10,000 Ω)
       this.alpha = 0.5;           // Wiper tap ratio: 0.00 (GND) .. 1.00 (+Vin)
       this.dragging = false;
       this.hovering = false;
+      this.clampedEdge = 0;       // -1 = hit GND stop, +1 = hit +Vin stop, 0 = free
+      this.edgeFlash = 0;
       this.sparks = [];
       this.flowOffset = 0;
 
-      // Track geometry inside logical 380x44 canvas
-      this.leftX = 38;
-      this.rightX = 342;
+      // Track geometry inside logical 380x44 canvas (with end-stop bumper clearance)
+      this.leftX = 40;
+      this.rightX = 340;
       this.railY = 23;
 
       // Exact live calculated outputs
@@ -2845,15 +2848,29 @@
 
     _setAlphaFromClientX(clientX) {
       const lx = this._toLocalX(clientX);
-      const next = Utils.clamp((lx - this.leftX) / (this.rightX - this.leftX), 0, 1);
-      // Snap cleanly at exact 0%, 50%, 100% feel when very close
-      this.setAlpha(Math.abs(next - 0.5) < 0.012 ? 0.5 : next);
+      const raw = (lx - this.leftX) / (this.rightX - this.leftX);
+      if (raw <= 0) {
+        this.clampedEdge = -1;
+        this.edgeFlash = 0.25;
+      } else if (raw >= 1) {
+        this.clampedEdge = 1;
+        this.edgeFlash = 0.25;
+      } else {
+        this.clampedEdge = 0;
+      }
+      // Strictly clamp wiper position to [0, 1] so it can never leave the track
+      this.setAlpha(Utils.clamp(raw, 0, 1), true);
     }
 
-    setAlpha(val) {
+    setAlpha(val, emitLive = false) {
       const prev = this.alpha;
-      this.alpha = Utils.clamp(val, 0, 1);
-      if (Math.abs(this.alpha - prev) > 0.002) {
+      const safe = Number.isFinite(val) ? val : 0.5;
+      this.alpha = Utils.clamp(safe, 0, 1);
+
+      // Immediately recalculate voltage division values live
+      this.recalculate(this.vInKv);
+
+      if (Math.abs(this.alpha - prev) > 0.001) {
         const wx = this.getWiperX();
         for (let i = 0; i < 3; i++) {
           this.sparks.push({
@@ -2867,41 +2884,70 @@
           });
         }
       }
+
+      if (emitLive && this.onChange) {
+        this.onChange(this);
+      }
     }
 
     adjustBy(delta) {
-      this.setAlpha(this.alpha + delta);
+      this.setAlpha(this.alpha + delta, true);
     }
 
     _bindEvents() {
-      const onMove = (clientX) => {
-        if (this.dragging) {
-          this._setAlphaFromClientX(clientX);
+      let activePointerId = null;
+
+      const startDrag = (clientX, pointerId = null) => {
+        this.dragging = true;
+        activePointerId = pointerId;
+        this.canvas.classList.add("is-dragging");
+        if (pointerId !== null && this.canvas.setPointerCapture) {
+          try { this.canvas.setPointerCapture(pointerId); } catch {}
         }
+        this._setAlphaFromClientX(clientX);
       };
 
+      const moveDrag = (clientX) => {
+        if (!this.dragging) return;
+        this._setAlphaFromClientX(clientX);
+      };
+
+      const endDrag = () => {
+        if (!this.dragging) return;
+        this.dragging = false;
+        this.clampedEdge = 0;
+        activePointerId = null;
+        this.canvas.classList.remove("is-dragging");
+      };
+
+      // Pointer events (handles mouse, pen, and touch smoothly)
       this.canvas.addEventListener("pointerdown", (e) => {
+        if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
         e.preventDefault();
         e.stopPropagation();
-        this.dragging = true;
-        if (this.canvas.setPointerCapture) {
-          try { this.canvas.setPointerCapture(e.pointerId); } catch {}
-        }
-        this._setAlphaFromClientX(e.clientX);
+        startDrag(e.clientX, e.pointerId);
       });
 
       this.canvas.addEventListener("pointermove", (e) => {
         const lx = this._toLocalX(e.clientX);
-        this.hovering = lx >= this.leftX - 18 && lx <= this.rightX + 18;
-        if (this.dragging) {
+        this.hovering = lx >= this.leftX - 14 && lx <= this.rightX + 14;
+        if (this.dragging && (activePointerId === null || e.pointerId === activePointerId)) {
           e.preventDefault();
-          onMove(e.clientX);
+          moveDrag(e.clientX);
         }
       });
 
-      const endDrag = () => { this.dragging = false; };
-      this.canvas.addEventListener("pointerup", endDrag);
-      this.canvas.addEventListener("pointercancel", endDrag);
+      // Window-level tracking keeps dragging live even when the mouse leaves the track!
+      window.addEventListener("pointermove", (e) => {
+        if (this.dragging && (activePointerId === null || e.pointerId === activePointerId)) {
+          moveDrag(e.clientX);
+        }
+      });
+      window.addEventListener("pointerup", endDrag);
+      window.addEventListener("pointercancel", endDrag);
+      window.addEventListener("mouseup", endDrag);
+      window.addEventListener("blur", endDrag);
+
       this.canvas.addEventListener("pointerleave", () => {
         if (!this.dragging) this.hovering = false;
       });
@@ -2912,7 +2958,9 @@
     }
 
     getWiperX() {
-      return Utils.lerp(this.leftX, this.rightX, this.alpha);
+      // Double-clamp pixel coordinate strictly within track end-stops [leftX, rightX]
+      const rawX = Utils.lerp(this.leftX, this.rightX, Utils.clamp(this.alpha, 0, 1));
+      return Utils.clamp(rawX, this.leftX, this.rightX);
     }
 
     getOutputMultiplier() {
@@ -2944,6 +2992,7 @@
 
     update(dt, vInKv) {
       this.recalculate(vInKv);
+      if (this.edgeFlash > 0) this.edgeFlash = Math.max(0, this.edgeFlash - dt);
       // Electron/current drift proportional to real current I
       this.flowOffset = (this.flowOffset + dt * (14 + this.currentA * 8)) % 18;
       for (let i = this.sparks.length - 1; i >= 0; i--) {
@@ -3026,6 +3075,16 @@
         ctx.arc(bx, y, 1.5, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      // Mechanical brass end-stop bumpers preventing wiper from leaving track
+      ctx.save();
+      const leftStopGlow = this.clampedEdge === -1 && this.edgeFlash > 0;
+      const rightStopGlow = this.clampedEdge === 1 && this.edgeFlash > 0;
+      ctx.fillStyle = leftStopGlow ? "#ffe599" : "#b8823c";
+      ctx.fillRect(this.leftX - 3, 6, 3, h - 16);
+      ctx.fillStyle = rightStopGlow ? "#98f8ff" : "#37b5d8";
+      ctx.fillRect(this.rightX, 6, 3, h - 16);
+      ctx.restore();
 
       // Terminals: GND (left) & +Vin (right)
       ctx.save();
@@ -3189,7 +3248,10 @@
       this.dpr = 1;
 
       this._cacheDOM();
-      this.potentiometer = new PotentiometerDivider(this.dom.potCanvas, 10);
+      this.potentiometer = new PotentiometerDivider(this.dom.potCanvas, 10, () => {
+        this.input.mouseDown = false;
+        this._syncPotentiometerHUD();
+      });
       this._buildSectorGrid();
       this._rebuildHullPips();
       this._bindUI();
@@ -4395,7 +4457,12 @@
       this.dom.alertToggleBtn.textContent = this.alertPaused ? "RUN" : "HOLD";
 
       // Potentiometer Voltage Divider HUD Sync (exact resistance & divider readouts)
+      this._syncPotentiometerHUD();
+    }
+
+    _syncPotentiometerHUD() {
       const pot = this.potentiometer;
+      if (!pot) return;
       this.dom.potTotalVal.textContent = `${pot.totalKOhm.toFixed(2)} k\u03A9`;
       this.dom.potR1Val.textContent = PotentiometerDivider.formatResistance(pot.r1KOhm);
       this.dom.potR2Val.textContent = PotentiometerDivider.formatResistance(pot.r2KOhm);

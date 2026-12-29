@@ -510,8 +510,14 @@ body {
   border-radius: 6px;
   background: linear-gradient(180deg, rgba(16, 12, 20, 0.88), rgba(26, 17, 18, 0.82));
   border: 1px solid rgba(224, 169, 87, 0.32);
-  cursor: ew-resize;
+  cursor: grab;
   touch-action: none;
+}
+
+.pot-canvas.is-dragging {
+  cursor: grabbing;
+  border-color: var(--volt-cyan);
+  box-shadow: inset 0 0 12px rgba(87, 240, 255, 0.2);
 }
 
 .pot-metrics {
