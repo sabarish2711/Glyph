@@ -477,7 +477,10 @@
       this.overloadQueued = false;
       this.dashQueued = false;
       this.pauseQueued = false;
+      this.restartQueued = false;
       this.muteQueued = false;
+      this.wiperStepQueue = 0;   // fine adjustment steps (±0.01)
+      this.wiperJump = null;     // null | 0 | 0.5 | 1
       this.touchMove = { x: 0, y: 0, active: false };
       this.hasTouch = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
       this.autoAimTimer = 0;
@@ -501,11 +504,18 @@
     _bindEvents() {
       window.addEventListener("keydown", (e) => {
         const code = e.code;
-        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Home", "End"].includes(code)) {
           e.preventDefault();
         }
         const firstPress = !this.keys.has(code);
         this.keys.add(code);
+
+        // Allow key-repeat for fine potentiometer adjustment (±1% steps)
+        if (code === "Minus" || code === "NumpadSubtract") {
+          this.wiperStepQueue -= 1;
+        } else if (code === "Equal" || code === "NumpadAdd") {
+          this.wiperStepQueue += 1;
+        }
 
         if (firstPress) {
           if (code === "Space" || code === "ShiftLeft" || code === "ShiftRight") {
@@ -517,8 +527,18 @@
           if (code === "KeyP" || code === "Escape") {
             this.pauseQueued = true;
           }
+          if (code === "KeyR") {
+            this.restartQueued = true;
+          }
           if (code === "KeyM") {
             this.muteQueued = true;
+          }
+          if (code === "Digit0" || code === "Numpad0") {
+            this.wiperJump = 0.5;
+          } else if (code === "Home") {
+            this.wiperJump = 0;
+          } else if (code === "End") {
+            this.wiperJump = 1;
           }
         }
       }, { passive: false });
@@ -3277,7 +3297,9 @@
         waveProgressFill: document.getElementById("waveProgressFill"),
         muteBtn: document.getElementById("muteBtn"),
         muteIcon: document.getElementById("muteIcon"),
+        restartHudBtn: document.getElementById("restartHudBtn"),
         pauseBtn: document.getElementById("pauseBtn"),
+        pauseIcon: document.getElementById("pauseIcon"),
         bossBar: document.getElementById("bossBar"),
         bossFill: document.getElementById("bossFill"),
         hullPips: document.getElementById("hullPips"),
@@ -3314,6 +3336,9 @@
         potPanel: document.getElementById("potPanel"),
         potTotalVal: document.getElementById("potTotalVal"),
         potModeChip: document.getElementById("potModeChip"),
+        potDecBtn: document.getElementById("potDecBtn"),
+        potCenterBtn: document.getElementById("potCenterBtn"),
+        potIncBtn: document.getElementById("potIncBtn"),
         potCanvas: document.getElementById("potCanvas"),
         potR1Val: document.getElementById("potR1Val"),
         potR2Val: document.getElementById("potR2Val"),
@@ -3557,6 +3582,30 @@
       this.dom.pauseBtn.addEventListener("click", () => {
         this.togglePause();
         this.dom.pauseBtn.blur();
+      });
+
+      this.dom.restartHudBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.startNewRun(this.selectedStartSector);
+        this.dom.restartHudBtn.blur();
+      });
+
+      // Potentiometer fine-adjustment click controls (-1% / 50% / +1%)
+      this.dom.potDecBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.potentiometer.adjustBy(-0.01);
+        this.dom.potDecBtn.blur();
+      });
+      this.dom.potCenterBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.potentiometer.setAlpha(0.5, true);
+        this.dom.potCenterBtn.blur();
+      });
+      this.dom.potIncBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.potentiometer.adjustBy(0.01);
+        this.dom.potIncBtn.blur();
       });
 
       // Alert Timer Controls (-5s / +5s / HOLD-RUN / manual trigger !)
@@ -3994,6 +4043,29 @@
           this.togglePause();
         }
       }
+      if (this.input.consume("restartQueued")) {
+        if (this.state !== "MENU") {
+          this.audio.unlock();
+          this.audio.playMenuClick();
+          this.startNewRun(this.state === "GAME_OVER" ? this.sectorNum : this.selectedStartSector);
+        }
+      }
+      // Fine potentiometer wiper adjustments (-/+, 0, Home/End) work during PLAYING and PAUSED
+      if (this.state === "PLAYING" || this.state === "PAUSED") {
+        if (this.input.wiperStepQueue !== 0) {
+          const steps = this.input.wiperStepQueue;
+          this.input.wiperStepQueue = 0;
+          this.potentiometer.adjustBy(steps * 0.01);
+        }
+        if (this.input.wiperJump !== null) {
+          const target = this.input.wiperJump;
+          this.input.wiperJump = null;
+          this.potentiometer.setAlpha(target, true);
+        }
+      } else {
+        this.input.wiperStepQueue = 0;
+        this.input.wiperJump = null;
+      }
     }
 
     _update(dt) {
@@ -4030,6 +4102,17 @@
       }
 
       if (this.state !== "PLAYING") {
+        // Keep continuous keyboard wiper slide working even while paused
+        if (this.state === "PAUSED") {
+          if (this.input.keys.has("BracketLeft") || this.input.keys.has("KeyZ")) {
+            this.potentiometer.adjustBy(-0.42 * dt);
+          }
+          if (this.input.keys.has("BracketRight") || this.input.keys.has("KeyC")) {
+            this.potentiometer.adjustBy(0.42 * dt);
+          }
+          this.potentiometer.update(dt, this.voltageKv);
+          this._syncPotentiometerHUD();
+        }
         this.particles.update(dt * 0.5);
         return;
       }
@@ -4455,6 +4538,11 @@
               ? "ALERT"
               : "LIVE";
       this.dom.alertToggleBtn.textContent = this.alertPaused ? "RUN" : "HOLD";
+
+      // Update pause button icon cleanly between Pause and Resume
+      if (this.dom.pauseIcon) {
+        this.dom.pauseIcon.innerHTML = this.state === "PAUSED" ? "&#9654;" : "&#10074;&#10074;";
+      }
 
       // Potentiometer Voltage Divider HUD Sync (exact resistance & divider readouts)
       this._syncPotentiometerHUD();

@@ -66,8 +66,12 @@
             <button class="icon-btn" id="muteBtn" type="button" title="Toggle Audio (M)" aria-label="Toggle audio">
               <span id="muteIcon">&#128266;</span>
             </button>
-            <button class="icon-btn" id="pauseBtn" type="button" title="Pause (P / Esc)" aria-label="Pause game">
-              <span>&#10074;&#10074;</span>
+            <button class="icon-btn" id="restartHudBtn" type="button" title="Restart Run (R)" aria-label="Restart run">
+              <span>&#x21BB;</span>
+            </button>
+            <button class="icon-btn" id="pauseBtn" type="button" title="Pause / Resume (P / Esc)"
+              aria-label="Pause or resume game">
+              <span id="pauseIcon">&#10074;&#10074;</span>
             </button>
           </div>
         </div>
@@ -118,7 +122,16 @@
               <div class="pot-header">
                 <span class="hud-label">POTENTIOMETER &middot; <span id="potTotalVal">10.00 k&Omega;</span></span>
                 <div class="pot-header-right">
-                  <span class="pot-key-hint">[ / ]</span>
+                  <div class="pot-fine-group" role="group" aria-label="Fine wiper adjustment">
+                    <button class="pot-mini-btn" id="potDecBtn" type="button"
+                      title="Fine decrease -1% (-)">&minus;1%</button>
+                    <button class="pot-mini-btn" id="potCenterBtn" type="button"
+                      title="Center wiper at 50% (0)">50%</button>
+                    <button class="pot-mini-btn" id="potIncBtn" type="button" title="Fine increase +1% (=)">+1%</button>
+                  </div>
+                  <span class="pot-key-hint"
+                    title="Slide: [ / ] or Z / C | Fine: - / = | Center: 0 | Ends: Home / End">[ / ] &middot; - /
+                    =</span>
                   <span class="pot-mode-chip optimal" id="potModeChip">OPTIMAL</span>
                 </div>
               </div>
@@ -371,6 +384,11 @@
             <div><kbd>MOUSE</kbd> + <kbd>LMB</kbd><span>Fire Arc Bolts &amp; Charge Obelisks</span></div>
             <div><kbd>E</kbd> / <kbd>Q</kbd> / <kbd>RMB</kbd><span>Unleash Chain Overload / Arc Nova</span></div>
             <div><kbd>SPACE</kbd> / <kbd>SHIFT</kbd><span>Phase Dash (Brief Invulnerability)</span></div>
+            <div><kbd>[</kbd> / <kbd>]</kbd> or <kbd>Z</kbd> / <kbd>C</kbd><span>Slide Potentiometer Wiper</span></div>
+            <div><kbd>-</kbd> / <kbd>=</kbd> &middot; <kbd>0</kbd> &middot; <kbd>HOME/END</kbd><span>Fine &plusmn;1%
+                &middot; Center 50% &middot; Ends</span></div>
+            <div><kbd>P</kbd> / <kbd>ESC</kbd><span>Pause / Resume Circuit</span></div>
+            <div><kbd>R</kbd> / <kbd>M</kbd><span>Restart Run / Toggle Audio</span></div>
           </div>
 
           <div class="grimoire-lore">

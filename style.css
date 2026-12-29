@@ -473,11 +473,42 @@ body {
 
 .pot-key-hint {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 8px;
   color: var(--text-muted);
   border: 1px solid rgba(224, 169, 87, 0.3);
   border-radius: 3px;
   padding: 0 4px;
+  white-space: nowrap;
+}
+
+.pot-fine-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pot-mini-btn {
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(224, 169, 87, 0.38);
+  background: rgba(24, 17, 26, 0.9);
+  color: var(--brass-bright);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, transform 90ms ease;
+}
+
+.pot-mini-btn:hover {
+  border-color: var(--volt-cyan);
+  background: rgba(24, 62, 78, 0.85);
+  color: var(--volt-white);
+}
+
+.pot-mini-btn:active {
+  transform: translateY(1px);
 }
 
 .pot-mode-chip {
