@@ -3508,7 +3508,7 @@
       this.waveRing = 0;
     }
 
-    update(dt, wiperNoise, player, onAlert) {
+    update(dt, wiperNoise, wiperSpeed, player, onAlert, onFullDetect) {
       this.pulsePhase += dt * 3.4;
       this.sweepAngle = (this.sweepAngle + dt * (this.state === "ALERT" ? 3.2 : 1.15)) % (Math.PI * 2);
       if (this.cooldown > 0) this.cooldown -= dt;
@@ -3527,30 +3527,48 @@
         this.y += (dy / d) * this.speed * moveScale * dt;
       }
 
-      // Detect fast wiper movement (global acoustic scrape) + player dash noise inside radius
+      // Calculate Sentry Alert Level using:
+      // 1. Noise (wiper acoustic scrape + dash burst)
+      // 2. Distance (closer player increases sensitivity)
+      // 3. Speed (player velocity + wiper slide speed)
       const distPlayer = Utils.dist(this.x, this.y, player.x, player.y);
-      const heardWiper = wiperNoise > 0.28;
-      const heardDash = player.dashTimer > 0 && distPlayer < this.radius + 40;
+      const distFactor = Utils.clamp(1.25 - distPlayer / (this.radius * 1.5), 0.15, 1.25);
 
-      if (heardWiper || heardDash) {
-        const gain = heardWiper ? wiperNoise * 1.15 : 0.95;
+      const playerSpeedNorm = Utils.clamp(Math.hypot(player.vx, player.vy) / CONFIG.PLAYER.maxSpeed, 0, 1);
+      const wiperSpeedNorm = Utils.clamp(wiperSpeed / 1.8, 0, 1);
+      const speedFactor = Math.max(playerSpeedNorm * 0.65, wiperSpeedNorm);
+
+      const noiseFactor = Utils.clamp(
+        wiperNoise + (player.dashTimer > 0 && distPlayer < this.radius + 60 ? 0.75 : 0),
+        0,
+        1
+      );
+
+      const triggered = noiseFactor > 0.22 || (distPlayer < this.radius && speedFactor > 0.55);
+      if (triggered) {
+        const gain = (noiseFactor * 0.55 + speedFactor * 0.38) * distFactor;
         this.alertness = Utils.clamp(this.alertness + gain * dt, 0, 1);
-        this.waveRing = 1.0;
+        this.waveRing = Math.max(this.waveRing, 0.85);
       } else {
-        this.alertness = Math.max(0, this.alertness - dt * 0.42);
+        this.alertness = Math.max(0, this.alertness - dt * 0.3);
       }
 
       // Smoothly expand detection radius as alertness rises
-      this.radius = Utils.lerp(this.baseRadius, this.baseRadius + 46, this.alertness);
+      this.radius = Utils.lerp(this.baseRadius, this.baseRadius + 52, this.alertness);
 
       const prevState = this.state;
-      if (this.alertness >= 0.85) this.state = "ALERT";
-      else if (this.alertness >= 0.22) this.state = "SUSPICIOUS";
+      if (this.alertness >= 0.7) this.state = "ALERT";
+      else if (this.alertness >= 0.2) this.state = "SUSPICIOUS";
       else this.state = "PATROL";
 
       if (this.state === "ALERT" && (prevState !== "ALERT" || this.cooldown <= 0)) {
         this.cooldown = 3.6;
         if (onAlert) onAlert(this);
+      }
+
+      // Lose condition: 100% sentry alert level!
+      if (this.alertness >= 1.0 && onFullDetect) {
+        onFullDetect(this);
       }
     }
 
@@ -3640,12 +3658,19 @@
       ctx.arc(-1, -2.2, 2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Alertness micro-label above sentry when triggered
-      if (isAlert || isSusp) {
+      // Alertness percentage bar & label above sentry
+      const pct = Math.round(this.alertness * 100);
+      if (pct > 0 || isAlert || isSusp) {
+        const bw = 42;
+        ctx.fillStyle = "rgba(18, 10, 14, 0.8)";
+        ctx.fillRect(-bw / 2, -28, bw, 5);
+        ctx.fillStyle = mainColor;
+        ctx.fillRect(-bw / 2, -28, bw * this.alertness, 5);
+
         ctx.font = '700 9px "Consolas", monospace';
         ctx.textAlign = "center";
         ctx.fillStyle = mainColor;
-        ctx.fillText(isAlert ? "ALERT!" : "HEARING...", 0, -24);
+        ctx.fillText(isAlert ? `ALERT ${pct}%` : `${pct}%`, 0, -32);
       }
 
       ctx.restore();
@@ -4246,6 +4271,13 @@
       this.stabilityLockFlash = 0;
       this.stabilityLocksCount = 0;
       this.targetVoltageKv = 24.0;
+      if (this.sentries) {
+        for (const s of this.sentries) {
+          s.alertness = 0;
+          s.state = "PATROL";
+          s.radius = s.baseRadius;
+        }
+      }
       this.player.reset();
       this.player.maxHull = this.difficulty.maxHull;
       this.player.hull = this.difficulty.maxHull;
@@ -4762,22 +4794,41 @@
       this.potentiometer.update(dt, this.voltageKv);
       this._updateStability(dt);
 
-      // Patrol sound-sensitive sentries (detect fast wiper movement!)
+      // Patrol sound-sensitive sentries (calculate alert from noise, distance & speed; lose at 100%)
+      let detectedLost = false;
       for (const s of this.sentries) {
-        s.update(dt, this.potentiometer.noiseLevel, this.player, () => {
-          this.audio.playWarning();
-          this.shakeMag = Math.max(this.shakeMag, 5);
-          this.alertFlashTimer = Math.max(this.alertFlashTimer, 0.9);
-          this.stabilityTimer = Math.max(0, this.stabilityTimer - 0.75);
-          this.particles.spawnText(
-            CONFIG.ARENA.cx,
-            CONFIG.ARENA.top + 72,
-            "SENTRY ALERT! SLIDE WIPER SLOWLY",
-            "#ff8e88",
-            17,
-            1.15
-          );
-        });
+        s.update(
+          dt,
+          this.potentiometer.noiseLevel,
+          this.potentiometer.wiperSpeed,
+          this.player,
+          () => {
+            this.audio.playWarning();
+            this.shakeMag = Math.max(this.shakeMag, 5);
+            this.alertFlashTimer = Math.max(this.alertFlashTimer, 0.9);
+            this.stabilityTimer = Math.max(0, this.stabilityTimer - 0.75);
+            this.particles.spawnText(
+              CONFIG.ARENA.cx,
+              CONFIG.ARENA.top + 72,
+              "SENTRY ALERT! SLOW DOWN",
+              "#ff8e88",
+              17,
+              1.15
+            );
+          },
+          () => {
+            detectedLost = true;
+          }
+        );
+      }
+      if (detectedLost && this.state === "PLAYING") {
+        this.audio.playGameOver();
+        this.shakeMag = 16;
+        this.screenFlash = 0.45;
+        this.particles.spawnText(CONFIG.ARENA.cx, CONFIG.ARENA.cy - 40, "DETECTED — 100% ALERT!", "#ff6b6b", 26, 1.5);
+        this._populateSummary(this.dom.gameOverStats);
+        this._setState("GAME_OVER");
+        return;
       }
 
       // Update hazards
