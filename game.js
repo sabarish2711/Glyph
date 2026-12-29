@@ -2796,6 +2796,326 @@
   }
 
   /* ========================================================================
+     11b. POTENTIOMETER DIVIDER — Exact Voltage Division & Glowing Wiper
+     ======================================================================== */
+  class PotentiometerDivider {
+    constructor(canvas, totalKOhm = 10) {
+      this.canvas = canvas;
+      this.ctx = canvas ? canvas.getContext("2d") : null;
+      this.totalKOhm = totalKOhm; // R_total = 10.00 kΩ (10,000 Ω)
+      this.alpha = 0.5;           // Wiper tap ratio: 0.00 (GND) .. 1.00 (+Vin)
+      this.dragging = false;
+      this.hovering = false;
+      this.sparks = [];
+      this.flowOffset = 0;
+
+      // Track geometry inside logical 380x44 canvas
+      this.leftX = 38;
+      this.rightX = 342;
+      this.railY = 23;
+
+      // Exact live calculated outputs
+      this.r1KOhm = 5.0; // Upper resistor: Wiper -> +Vin
+      this.r2KOhm = 5.0; // Lower resistor: GND -> Wiper
+      this.vInKv = 0.0;
+      this.vOutKv = 0.0;
+      this.currentA = 0.0;
+      this.powerKw = 0.0;
+      this.mode = "optimal"; // low | optimal | overdrive
+
+      if (this.canvas) {
+        this._bindEvents();
+      }
+      this.recalculate(0);
+    }
+
+    static formatResistance(kOhm) {
+      const clamped = Math.max(0, kOhm);
+      if (clamped < 1.0) {
+        return `${Math.round(clamped * 1000)} \u03A9`;
+      }
+      return `${clamped.toFixed(2)} k\u03A9`;
+    }
+
+    _toLocalX(clientX) {
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width <= 0) return this.leftX;
+      return ((clientX - rect.left) / rect.width) * this.canvas.width;
+    }
+
+    _setAlphaFromClientX(clientX) {
+      const lx = this._toLocalX(clientX);
+      const next = Utils.clamp((lx - this.leftX) / (this.rightX - this.leftX), 0, 1);
+      // Snap cleanly at exact 0%, 50%, 100% feel when very close
+      this.setAlpha(Math.abs(next - 0.5) < 0.012 ? 0.5 : next);
+    }
+
+    setAlpha(val) {
+      const prev = this.alpha;
+      this.alpha = Utils.clamp(val, 0, 1);
+      if (Math.abs(this.alpha - prev) > 0.002) {
+        const wx = this.getWiperX();
+        for (let i = 0; i < 3; i++) {
+          this.sparks.push({
+            x: wx,
+            y: this.railY,
+            vx: Utils.rand(-45, 45),
+            vy: Utils.rand(-55, -14),
+            life: Utils.rand(0.18, 0.34),
+            maxLife: 0.34,
+            color: this.isOptimal() ? "#57f0ff" : "#ffe38f"
+          });
+        }
+      }
+    }
+
+    adjustBy(delta) {
+      this.setAlpha(this.alpha + delta);
+    }
+
+    _bindEvents() {
+      const onMove = (clientX) => {
+        if (this.dragging) {
+          this._setAlphaFromClientX(clientX);
+        }
+      };
+
+      this.canvas.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.dragging = true;
+        if (this.canvas.setPointerCapture) {
+          try { this.canvas.setPointerCapture(e.pointerId); } catch {}
+        }
+        this._setAlphaFromClientX(e.clientX);
+      });
+
+      this.canvas.addEventListener("pointermove", (e) => {
+        const lx = this._toLocalX(e.clientX);
+        this.hovering = lx >= this.leftX - 18 && lx <= this.rightX + 18;
+        if (this.dragging) {
+          e.preventDefault();
+          onMove(e.clientX);
+        }
+      });
+
+      const endDrag = () => { this.dragging = false; };
+      this.canvas.addEventListener("pointerup", endDrag);
+      this.canvas.addEventListener("pointercancel", endDrag);
+      this.canvas.addEventListener("pointerleave", () => {
+        if (!this.dragging) this.hovering = false;
+      });
+    }
+
+    isOptimal() {
+      return this.alpha >= 0.45 && this.alpha <= 0.65;
+    }
+
+    getWiperX() {
+      return Utils.lerp(this.leftX, this.rightX, this.alpha);
+    }
+
+    getOutputMultiplier() {
+      // 0.78x at 0% (cool/fast dash) -> 1.00x at 50% (optimal) -> 1.22x at 100% (overdrive)
+      return 0.78 + 0.44 * this.alpha;
+    }
+
+    recalculate(vInKv) {
+      this.vInKv = Math.max(0, vInKv);
+      // Exact unloaded voltage divider equations:
+      //   R2 (GND -> Wiper)   = R_total * alpha
+      //   R1 (Wiper -> +Vin)  = R_total * (1 - alpha)
+      //   R1 + R2             = R_total (exact conservation)
+      //   Vout                = Vin * R2 / (R1 + R2)
+      //   I                   = Vin / (R1 + R2)  [kV / kΩ = A]
+      //   P                   = Vin * I          [kV * A  = kW]
+      const rTotal = this.totalKOhm;
+      this.r2KOhm = rTotal * this.alpha;
+      this.r1KOhm = rTotal - this.r2KOhm;
+      const denom = this.r1KOhm + this.r2KOhm;
+      this.vOutKv = denom > 0 ? this.vInKv * (this.r2KOhm / denom) : 0;
+      this.currentA = denom > 0 ? this.vInKv / denom : 0;
+      this.powerKw = this.vInKv * this.currentA;
+
+      if (this.isOptimal()) this.mode = "optimal";
+      else if (this.alpha > 0.75) this.mode = "overdrive";
+      else this.mode = "low";
+    }
+
+    update(dt, vInKv) {
+      this.recalculate(vInKv);
+      // Electron/current drift proportional to real current I
+      this.flowOffset = (this.flowOffset + dt * (14 + this.currentA * 8)) % 18;
+      for (let i = this.sparks.length - 1; i >= 0; i--) {
+        const s = this.sparks[i];
+        s.life -= dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        if (s.life <= 0) this.sparks.splice(i, 1);
+      }
+    }
+
+    draw() {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const w = this.canvas.width;
+      const h = this.canvas.height;
+      const y = this.railY;
+      const wx = this.getWiperX();
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle optimal Resonance Zone highlight (45% - 65%)
+      const z0 = Utils.lerp(this.leftX, this.rightX, 0.45);
+      const z1 = Utils.lerp(this.leftX, this.rightX, 0.65);
+      ctx.fillStyle = "rgba(87, 240, 255, 0.11)";
+      ctx.fillRect(z0, 4, z1 - z0, h - 8);
+      ctx.strokeStyle = "rgba(87, 240, 255, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(z0, 5); ctx.lineTo(z0, h - 5);
+      ctx.moveTo(z1, 5); ctx.lineTo(z1, h - 5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Draw zig-zag wound resistor coil:
+      // Left side (GND -> Wiper) = R2 in glowing cyan
+      // Right side (Wiper -> +Vin) = R1 in warm copper-amber
+      const teeth = 26;
+      const span = this.rightX - this.leftX;
+      const step = span / teeth;
+
+      const drawCoilSegment = (startX, endX, color, glowColor) => {
+        ctx.save();
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i <= teeth; i++) {
+          const tx = this.leftX + i * step;
+          if (tx < startX - step || tx > endX + step) continue;
+          const clampedX = Utils.clamp(tx, startX, endX);
+          const peak = i === 0 || i === teeth ? 0 : (i % 2 === 1 ? -7 : 7);
+          const ty = tx >= startX && tx <= endX ? y + peak : y;
+          if (!started) { ctx.moveTo(clampedX, ty); started = true; }
+          else ctx.lineTo(clampedX, ty);
+        }
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 5;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      if (wx > this.leftX + 1) {
+        drawCoilSegment(this.leftX, wx, "#57f0ff", "rgba(87, 240, 255, 0.26)");
+      }
+      if (wx < this.rightX - 1) {
+        drawCoilSegment(wx, this.rightX, "#f0a957", "rgba(240, 169, 87, 0.24)");
+      }
+
+      // Animated current-flow pulse beads along resistor rail
+      const flowCount = Math.floor(span / 18);
+      for (let i = 0; i < flowCount; i++) {
+        const bx = this.rightX - ((i * 18 + this.flowOffset) % span);
+        const onR2 = bx <= wx;
+        ctx.fillStyle = onR2 ? "rgba(220, 255, 255, 0.72)" : "rgba(255, 232, 168, 0.65)";
+        ctx.beginPath();
+        ctx.arc(bx, y, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Terminals: GND (left) & +Vin (right)
+      ctx.save();
+      ctx.font = '700 8.5px "Consolas", monospace';
+      ctx.textAlign = "center";
+      // GND left
+      ctx.fillStyle = "#2b1d18";
+      ctx.strokeStyle = "#f0be68";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(this.leftX - 8, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffd98c";
+      ctx.fillText("GND", this.leftX - 16, y + 17);
+
+      // +Vin right
+      ctx.fillStyle = "#102836";
+      ctx.strokeStyle = "#57f0ff";
+      ctx.beginPath();
+      ctx.arc(this.rightX + 8, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#57f0ff";
+      ctx.fillText("+Vin", this.rightX + 16, y + 17);
+
+      // Tiny R2 & R1 segment labels along bottom rail
+      ctx.font = '700 8px "Consolas", monospace';
+      if (wx - this.leftX > 36) {
+        ctx.fillStyle = "rgba(135, 245, 255, 0.9)";
+        ctx.fillText("R2", (this.leftX + wx) / 2, h - 4);
+      }
+      if (this.rightX - wx > 36) {
+        ctx.fillStyle = "rgba(255, 200, 120, 0.9)";
+        ctx.fillText("R1", (wx + this.rightX) / 2, h - 4);
+      }
+      ctx.restore();
+
+      // Movable Glowing Wiper Contact + Tap Needle
+      const glowRadius = this.dragging ? 24 : this.hovering ? 20 : 16;
+      const corona = ctx.createRadialGradient(wx, y - 5, 2, wx, y - 5, glowRadius);
+      if (this.isOptimal()) {
+        corona.addColorStop(0, "rgba(255, 255, 240, 0.95)");
+        corona.addColorStop(0.4, "rgba(87, 240, 255, 0.65)");
+        corona.addColorStop(1, "rgba(87, 240, 255, 0)");
+      } else {
+        corona.addColorStop(0, "rgba(255, 250, 210, 0.95)");
+        corona.addColorStop(0.45, "rgba(255, 204, 82, 0.6)");
+        corona.addColorStop(1, "rgba(255, 180, 50, 0)");
+      }
+      ctx.fillStyle = corona;
+      ctx.beginPath();
+      ctx.arc(wx, y - 5, glowRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Vertical tap needle line
+      ctx.strokeStyle = this.isOptimal() ? "#8bf8ff" : "#ffe699";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(wx, 3);
+      ctx.lineTo(wx, y - 1);
+      ctx.stroke();
+
+      // Sculpted glowing diamond wiper arrow
+      ctx.fillStyle = this.isOptimal() ? "#eaffff" : "#fff4cc";
+      ctx.strokeStyle = this.isOptimal() ? "#25c4e8" : "#d9922c";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(wx, y + 1);       // contact tip touching coil
+      ctx.lineTo(wx - 7, y - 10);
+      ctx.lineTo(wx, y - 17);
+      ctx.lineTo(wx + 7, y - 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Contact sparks when sliding
+      for (const s of this.sparks) {
+        ctx.save();
+        ctx.globalAlpha = Utils.clamp(s.life / s.maxLife, 0, 1);
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  /* ========================================================================
      12. GAME ENGINE — Main loop, state machine, collision, arcs, HUD sync
      ======================================================================== */
   class GameEngine {
@@ -2869,6 +3189,7 @@
       this.dpr = 1;
 
       this._cacheDOM();
+      this.potentiometer = new PotentiometerDivider(this.dom.potCanvas, 10);
       this._buildSectorGrid();
       this._rebuildHullPips();
       this._bindUI();
@@ -2927,6 +3248,16 @@
         alertToggleBtn: document.getElementById("alertToggleBtn"),
         alertTriggerBtn: document.getElementById("alertTriggerBtn"),
         alertFill: document.getElementById("alertFill"),
+
+        potPanel: document.getElementById("potPanel"),
+        potTotalVal: document.getElementById("potTotalVal"),
+        potModeChip: document.getElementById("potModeChip"),
+        potCanvas: document.getElementById("potCanvas"),
+        potR1Val: document.getElementById("potR1Val"),
+        potR2Val: document.getElementById("potR2Val"),
+        potVoutVal: document.getElementById("potVoutVal"),
+        potCurrVal: document.getElementById("potCurrVal"),
+        potPctVal: document.getElementById("potPctVal"),
 
         menuOverlay: document.getElementById("menuOverlay"),
         menuMainView: document.getElementById("menuMainView"),
@@ -3655,7 +3986,21 @@
       if (this.overloadActiveTimer > 0) {
         this.overloadActiveTimer -= dt;
       } else {
-        this._addOverloadCharge(CONFIG.OVERLOAD.passiveRate * dt);
+        const resBonus = this.potentiometer.isOptimal() ? 1.55 : 1.0;
+        this._addOverloadCharge(CONFIG.OVERLOAD.passiveRate * resBonus * dt);
+      }
+
+      // Keyboard fine-tuning for potentiometer wiper ([ / ] or Z / C)
+      if (this.input.keys.has("BracketLeft") || this.input.keys.has("KeyZ")) {
+        this.potentiometer.adjustBy(-0.52 * dt);
+      }
+      if (this.input.keys.has("BracketRight") || this.input.keys.has("KeyC")) {
+        this.potentiometer.adjustBy(0.52 * dt);
+      }
+
+      // Faster dash recharge when running cool (low wiper position)
+      if (this.potentiometer.alpha < 0.3 && this.player.dashCooldown > 0) {
+        this.player.dashCooldown = Math.max(0, this.player.dashCooldown - dt * 0.25);
       }
 
       // Player input & movement
@@ -3688,19 +4033,20 @@
 
       this.player.update(dt, moveVec, aimX, aimY, this.particles);
 
-      // Firing electric arc bolts
-      if (shouldFire && this.player.fireTimer <= 0) {
+      // Firing electric arc bolts (suppress when dragging potentiometer wiper)
+      if (shouldFire && !this.potentiometer.dragging && this.player.fireTimer <= 0) {
         this.audio.unlock();
         this.player.fireTimer = CONFIG.PLAYER.fireCooldown;
         const speed = 760;
         const angle = Math.atan2(aimY - this.player.y, aimX - this.player.x);
+        const boltDamage = Math.round(20 * this.potentiometer.getOutputMultiplier());
         this.projectiles.push(new Projectile(
           this.player.x + Math.cos(angle) * 20,
           this.player.y + Math.sin(angle) * 20,
           Math.cos(angle) * speed,
           Math.sin(angle) * speed,
           true,
-          20,
+          boltDamage,
           5.5
         ));
         this.audio.playShot();
@@ -3716,10 +4062,11 @@
       }
 
       // Proximity tether charges nearest uncharged obelisk when flying near it
+      const chargeMult = this.potentiometer.getOutputMultiplier();
       for (const ob of this.obelisks) {
         const d = Utils.dist(this.player.x, this.player.y, ob.x, ob.y);
         if (!ob.charged && d < CONFIG.PLAYER.tetherRange) {
-          ob.addCharge(CONFIG.PLAYER.tetherChargeRate * dt, this.audio, this.particles);
+          ob.addCharge(CONFIG.PLAYER.tetherChargeRate * chargeMult * dt, this.audio, this.particles);
         }
         if (ob.update(dt, true)) {
           this.audio.playObeliskCharged();
@@ -3750,7 +4097,8 @@
       }
 
       // Live Voltage & Twin Motor telemetry update
-      this._updateTelemetry(dt, shouldFire);
+      this._updateTelemetry(dt, shouldFire && !this.potentiometer.dragging);
+      this.potentiometer.update(dt, this.voltageKv);
 
       // Update hazards
       for (let i = this.hazards.length - 1; i >= 0; i--) {
@@ -4045,6 +4393,22 @@
               ? "ALERT"
               : "LIVE";
       this.dom.alertToggleBtn.textContent = this.alertPaused ? "RUN" : "HOLD";
+
+      // Potentiometer Voltage Divider HUD Sync (exact resistance & divider readouts)
+      const pot = this.potentiometer;
+      this.dom.potTotalVal.textContent = `${pot.totalKOhm.toFixed(2)} k\u03A9`;
+      this.dom.potR1Val.textContent = PotentiometerDivider.formatResistance(pot.r1KOhm);
+      this.dom.potR2Val.textContent = PotentiometerDivider.formatResistance(pot.r2KOhm);
+      this.dom.potVoutVal.textContent = `${pot.vOutKv.toFixed(1)} kV`;
+      this.dom.potCurrVal.textContent = `${pot.currentA.toFixed(2)} A`;
+      this.dom.potPctVal.textContent = `${Math.round(pot.alpha * 100)}%`;
+
+      const modeLabel = pot.mode === "optimal" ? "OPTIMAL" : pot.mode === "overdrive" ? "OVERDRIVE" : "COOLING";
+      this.dom.potModeChip.textContent = modeLabel;
+      this.dom.potModeChip.className = "pot-mode-chip" + (pot.mode === "optimal" ? " optimal" : pot.mode === "overdrive" ? " overdrive" : "");
+      this.dom.potPanel.classList.toggle("optimal", pot.mode === "optimal");
+      this.dom.potPanel.classList.toggle("overdrive", pot.mode === "overdrive");
+      pot.draw();
     }
 
     _updateTelemetry(dt, isFiring) {
@@ -4082,8 +4446,8 @@
       this.motors.leftLoad = Utils.lerp(this.motors.leftLoad, targetL, Math.min(1, dt * 12));
       this.motors.rightLoad = Utils.lerp(this.motors.rightLoad, targetR, Math.min(1, dt * 12));
 
-      const heatRateL = this.motors.leftLoad > 0.78 ? 0.32 : -0.22;
-      const heatRateR = this.motors.rightLoad > 0.78 ? 0.32 : -0.22;
+      const heatRateL = (this.motors.leftLoad > 0.78 || this.potentiometer.alpha > 0.75) ? 0.34 : -0.22;
+      const heatRateR = (this.motors.rightLoad > 0.78 || this.potentiometer.alpha > 0.75) ? 0.34 : -0.22;
       this.motors.leftHeat = Utils.clamp(this.motors.leftHeat + heatRateL * dt, 0, 1);
       this.motors.rightHeat = Utils.clamp(this.motors.rightHeat + heatRateR * dt, 0, 1);
     }

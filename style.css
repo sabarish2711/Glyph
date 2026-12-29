@@ -417,7 +417,8 @@ body {
    Dynamic Voltage HUD, Twin Motor Status & Alert Timer Control
    -------------------------------------------------------------------------- */
 .hud-left-cluster,
-.hud-right-cluster {
+.hud-right-cluster,
+.hud-center-cluster {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -425,6 +426,133 @@ body {
 
 .hud-left-cluster { align-items: flex-start; }
 .hud-right-cluster { align-items: flex-end; }
+.hud-center-cluster {
+  flex: 0 1 clamp(280px, 34vw, 410px);
+  align-items: stretch;
+}
+
+.hud-center-cluster .hud-capacitor-panel {
+  flex: none;
+  width: 100%;
+  padding: 5px 10px 6px;
+}
+
+/* Potentiometer Voltage Divider Panel */
+.hud-pot-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 10px 6px;
+  pointer-events: auto;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.hud-pot-panel.optimal {
+  border-color: rgba(87, 240, 255, 0.56);
+  box-shadow: 0 0 18px rgba(87, 240, 255, 0.22);
+}
+
+.hud-pot-panel.overdrive {
+  border-color: rgba(255, 210, 96, 0.68);
+  box-shadow: 0 0 20px rgba(255, 198, 72, 0.28);
+}
+
+.pot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pot-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pot-key-hint {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--text-muted);
+  border: 1px solid rgba(224, 169, 87, 0.3);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.pot-mode-chip {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: #cdd8e6;
+  background: rgba(120, 140, 170, 0.22);
+  border: 1px solid rgba(160, 180, 210, 0.38);
+}
+
+.pot-mode-chip.optimal {
+  color: #071920;
+  background: linear-gradient(90deg, #98f8ff, #57f0ff);
+  border-color: #e2feff;
+}
+
+.pot-mode-chip.overdrive {
+  color: #1f1206;
+  background: linear-gradient(90deg, #ffe5a2, #f5a638);
+  border-color: #fff3d1;
+}
+
+.pot-canvas {
+  display: block;
+  width: 100%;
+  height: 44px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(16, 12, 20, 0.88), rgba(26, 17, 18, 0.82));
+  border: 1px solid rgba(224, 169, 87, 0.32);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.pot-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.pot-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.08;
+  padding: 2px 3px;
+  border-radius: 4px;
+  background: rgba(12, 9, 15, 0.55);
+  border: 1px solid rgba(224, 169, 87, 0.16);
+}
+
+.pm-k {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.pm-v {
+  font-family: var(--font-mono);
+  font-size: clamp(9px, 0.78vw, 10.5px);
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.pm-amber { color: #ffba6b; }
+.pm-cyan { color: var(--volt-cyan); }
+.pm-gold { color: #ffe699; }
+
+@media (max-width: 780px) {
+  .hud-pot-panel { display: none; }
+}
 
 /* Dynamic Voltage Panel */
 .hud-voltage-panel {
