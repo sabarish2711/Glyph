@@ -2837,6 +2837,9 @@
       this.edgeFlash = 0;
       this.sparks = [];
       this.flowOffset = 0;
+      this.prevAlpha = this.alpha;
+      this.wiperSpeed = 0;
+      this.noiseLevel = 0;        // 0..1 acoustic signature from fast wiper drags
 
       // Track geometry inside logical 380x44 canvas (with end-stop bumper clearance)
       this.leftX = 40;
@@ -3019,6 +3022,16 @@
     update(dt, vInKv) {
       this.recalculate(vInKv);
       if (this.edgeFlash > 0) this.edgeFlash = Math.max(0, this.edgeFlash - dt);
+      // Track wiper slide speed to generate acoustic noise when moved quickly
+      const safeDt = Math.max(dt, 0.016);
+      const delta = Math.abs(this.alpha - this.prevAlpha);
+      this.prevAlpha = this.alpha;
+      this.wiperSpeed = delta / safeDt;
+      if (this.wiperSpeed > 0.65) {
+        this.noiseLevel = Utils.clamp(this.noiseLevel + (this.wiperSpeed - 0.5) * dt * 2.2, 0, 1);
+      } else {
+        this.noiseLevel = Math.max(0, this.noiseLevel - dt * 0.9);
+      }
       // Electron/current drift proportional to real current I
       this.flowOffset = (this.flowOffset + dt * (14 + this.currentA * 8)) % 18;
       for (let i = this.sparks.length - 1; i >= 0; i--) {
@@ -3475,6 +3488,171 @@
   }
 
   /* ========================================================================
+     11d. SOUND SENTRY — Patrol Sentinel with Visible Detection Radius
+     ======================================================================== */
+  class SoundSentry {
+    constructor(waypoints, baseRadius = 152, id = 0) {
+      this.id = id;
+      this.waypoints = waypoints;
+      this.targetIdx = 1 % waypoints.length;
+      this.x = waypoints[0].x;
+      this.y = waypoints[0].y;
+      this.speed = 68;
+      this.baseRadius = baseRadius;
+      this.radius = baseRadius;
+      this.alertness = 0;      // 0..1
+      this.state = "PATROL";   // PATROL | SUSPICIOUS | ALERT
+      this.sweepAngle = Math.random() * Math.PI * 2;
+      this.pulsePhase = Math.random() * Math.PI * 2;
+      this.cooldown = 0;
+      this.waveRing = 0;
+    }
+
+    update(dt, wiperNoise, player, onAlert) {
+      this.pulsePhase += dt * 3.4;
+      this.sweepAngle = (this.sweepAngle + dt * (this.state === "ALERT" ? 3.2 : 1.15)) % (Math.PI * 2);
+      if (this.cooldown > 0) this.cooldown -= dt;
+      if (this.waveRing > 0) this.waveRing = Math.max(0, this.waveRing - dt * 1.4);
+
+      // Patrol between waypoints (slows down when suspicious/alerted)
+      const wp = this.waypoints[this.targetIdx];
+      const dx = wp.x - this.x;
+      const dy = wp.y - this.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const moveScale = this.state === "ALERT" ? 0.35 : this.state === "SUSPICIOUS" ? 0.65 : 1.0;
+      if (d < 10) {
+        this.targetIdx = (this.targetIdx + 1) % this.waypoints.length;
+      } else {
+        this.x += (dx / d) * this.speed * moveScale * dt;
+        this.y += (dy / d) * this.speed * moveScale * dt;
+      }
+
+      // Detect fast wiper movement (global acoustic scrape) + player dash noise inside radius
+      const distPlayer = Utils.dist(this.x, this.y, player.x, player.y);
+      const heardWiper = wiperNoise > 0.28;
+      const heardDash = player.dashTimer > 0 && distPlayer < this.radius + 40;
+
+      if (heardWiper || heardDash) {
+        const gain = heardWiper ? wiperNoise * 1.15 : 0.95;
+        this.alertness = Utils.clamp(this.alertness + gain * dt, 0, 1);
+        this.waveRing = 1.0;
+      } else {
+        this.alertness = Math.max(0, this.alertness - dt * 0.42);
+      }
+
+      // Smoothly expand detection radius as alertness rises
+      this.radius = Utils.lerp(this.baseRadius, this.baseRadius + 46, this.alertness);
+
+      const prevState = this.state;
+      if (this.alertness >= 0.85) this.state = "ALERT";
+      else if (this.alertness >= 0.22) this.state = "SUSPICIOUS";
+      else this.state = "PATROL";
+
+      if (this.state === "ALERT" && (prevState !== "ALERT" || this.cooldown <= 0)) {
+        this.cooldown = 3.6;
+        if (onAlert) onAlert(this);
+      }
+    }
+
+    draw(ctx) {
+      ctx.save();
+      const isAlert = this.state === "ALERT";
+      const isSusp = this.state === "SUSPICIOUS";
+      const mainColor = isAlert ? "#ff5e5b" : isSusp ? "#ffbe4f" : "#f0be68";
+      const fillTint = isAlert
+        ? "rgba(255, 94, 91, 0.14)"
+        : isSusp
+          ? "rgba(255, 190, 79, 0.11)"
+          : "rgba(240, 190, 104, 0.06)";
+
+      // Visible Detection Radius Circle
+      ctx.fillStyle = fillTint;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = isAlert
+        ? "rgba(255, 94, 91, 0.78)"
+        : isSusp
+          ? "rgba(255, 200, 92, 0.62)"
+          : "rgba(240, 190, 104, 0.3)";
+      ctx.lineWidth = isAlert ? 2.4 : 1.5;
+      ctx.setLineDash(isAlert ? [] : [7, 6]);
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Rotating radar sweep cone inside detection radius
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.rotate(this.sweepAngle);
+      const cone = ctx.createRadialGradient(0, 0, 8, 0, 0, this.radius);
+      cone.addColorStop(0, isAlert ? "rgba(255, 94, 91, 0.34)" : isSusp ? "rgba(255, 196, 78, 0.25)" : "rgba(255, 214, 128, 0.16)");
+      cone.addColorStop(1, "rgba(255, 214, 128, 0)");
+      ctx.fillStyle = cone;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, this.radius, -0.34, 0.34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Expanding acoustic wave ring when detecting fast wiper noise
+      if (this.waveRing > 0.05) {
+        const wr = (1 - this.waveRing) * this.radius;
+        ctx.strokeStyle = mainColor;
+        ctx.globalAlpha = this.waveRing * 0.75;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, Math.max(12, wr), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Sentry floating body
+      const hover = Math.sin(this.pulsePhase) * 2.5;
+      ctx.fillStyle = "rgba(18, 10, 8, 0.45)";
+      ctx.beginPath();
+      ctx.ellipse(this.x, this.y + 18, 13, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(this.x, this.y + hover);
+      ctx.fillStyle = "#2b1c1f";
+      ctx.strokeStyle = mainColor;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -16);
+      ctx.lineTo(13, 0);
+      ctx.lineTo(0, 14);
+      ctx.lineTo(-13, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Central acoustic eye iris
+      ctx.fillStyle = mainColor;
+      ctx.beginPath();
+      ctx.arc(0, -1, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff8dc";
+      ctx.beginPath();
+      ctx.arc(-1, -2.2, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Alertness micro-label above sentry when triggered
+      if (isAlert || isSusp) {
+        ctx.font = '700 9px "Consolas", monospace';
+        ctx.textAlign = "center";
+        ctx.fillStyle = mainColor;
+        ctx.fillText(isAlert ? "ALERT!" : "HEARING...", 0, -24);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  /* ========================================================================
      12. GAME ENGINE — Main loop, state machine, collision, arcs, HUD sync
      ======================================================================== */
   class GameEngine {
@@ -3550,6 +3728,22 @@
       this.stabilityRequired = 3.0;
       this.stabilityLockFlash = 0;
       this.stabilityLocksCount = 0;
+
+      // Sound-sensitive patrol sentries guarding the Sandstone Monolith Court
+      this.sentries = [
+        new SoundSentry([
+          { x: 245, y: 240 },
+          { x: 245, y: 530 },
+          { x: 430, y: 530 },
+          { x: 430, y: 240 }
+        ], 148, 0),
+        new SoundSentry([
+          { x: 1035, y: 530 },
+          { x: 1035, y: 240 },
+          { x: 850, y: 240 },
+          { x: 850, y: 530 }
+        ], 148, 1)
+      ];
 
       this.lastTime = 0;
       this.accumulator = 0;
@@ -4550,6 +4744,24 @@
       this.potentiometer.update(dt, this.voltageKv);
       this._updateStability(dt);
 
+      // Patrol sound-sensitive sentries (detect fast wiper movement!)
+      for (const s of this.sentries) {
+        s.update(dt, this.potentiometer.noiseLevel, this.player, () => {
+          this.audio.playWarning();
+          this.shakeMag = Math.max(this.shakeMag, 5);
+          this.alertFlashTimer = Math.max(this.alertFlashTimer, 0.9);
+          this.stabilityTimer = Math.max(0, this.stabilityTimer - 0.75);
+          this.particles.spawnText(
+            CONFIG.ARENA.cx,
+            CONFIG.ARENA.top + 72,
+            "SENTRY ALERT! SLIDE WIPER SLOWLY",
+            "#ff8e88",
+            17,
+            1.15
+          );
+        });
+      }
+
       // Update hazards
       for (let i = this.hazards.length - 1; i >= 0; i--) {
         const h = this.hazards[i];
@@ -5043,6 +5255,9 @@
 
       // Storm lightning telegraphs
       for (const h of this.hazards) h.draw(ctx);
+
+      // Sound-sensitive patrol sentries & visible detection radii
+      for (const s of this.sentries) s.draw(ctx);
 
       // Proximity charging tether from player to nearest uncharged obelisk
       if (this.state === "PLAYING") {
