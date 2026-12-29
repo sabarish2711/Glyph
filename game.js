@@ -64,7 +64,15 @@
       sandDark: "#5d3524"
     },
     STORAGE_KEY_HIGH: "obelisk_voltage_high_score_v1",
-    STORAGE_KEY_MUTE: "obelisk_voltage_muted_v1"
+    STORAGE_KEY_MUTE: "obelisk_voltage_muted_v1",
+    STORAGE_KEY_DIFF: "obelisk_voltage_diff_v1",
+    STORAGE_KEY_FX: "obelisk_voltage_fx_v1"
+  };
+
+  const DIFFICULTIES = {
+    acolyte: { key: "acolyte", label: "ACOLYTE", maxHull: 6, hpScale: 0.82, scoreMult: 0.85, stormMult: 1.35 },
+    warden:  { key: "warden",  label: "WARDEN",  maxHull: 5, hpScale: 1.0,  scoreMult: 1.0,  stormMult: 1.0 },
+    pharaoh: { key: "pharaoh", label: "PHARAOH", maxHull: 4, hpScale: 1.25, scoreMult: 1.5,  stormMult: 0.78 }
   };
 
   /* ========================================================================
@@ -152,6 +160,35 @@
     setMuted(muted) {
       try {
         localStorage.setItem(CONFIG.STORAGE_KEY_MUTE, muted ? "1" : "0");
+      } catch {
+        // Ignore
+      }
+    },
+    getDifficulty() {
+      try {
+        const d = localStorage.getItem(CONFIG.STORAGE_KEY_DIFF);
+        return d && DIFFICULTIES[d] ? d : "warden";
+      } catch {
+        return "warden";
+      }
+    },
+    setDifficulty(key) {
+      try {
+        localStorage.setItem(CONFIG.STORAGE_KEY_DIFF, key);
+      } catch {
+        // Ignore
+      }
+    },
+    getFxEnabled() {
+      try {
+        return localStorage.getItem(CONFIG.STORAGE_KEY_FX) !== "0";
+      } catch {
+        return true;
+      }
+    },
+    setFxEnabled(enabled) {
+      try {
+        localStorage.setItem(CONFIG.STORAGE_KEY_FX, enabled ? "1" : "0");
       } catch {
         // Ignore
       }
@@ -293,6 +330,15 @@
       const pitch = Utils.rand(720, 860);
       this._tone(pitch, 210, 0.085, "sawtooth", 0.075);
       this._tone(pitch * 1.5, 420, 0.06, "triangle", 0.06);
+    }
+
+    playMenuHover() {
+      this._tone(880, 1046.5, 0.06, "sine", 0.032);
+    }
+
+    playMenuClick() {
+      this._tone(523.25, 783.99, 0.12, "triangle", 0.075);
+      this._tone(1046.5, 1174.66, 0.14, "sine", 0.045, 0.03);
     }
 
     playChargeTick(ratio) {
@@ -2190,6 +2236,13 @@
       this.totalOverloads = 0;
 
       this.sectorNum = 1;
+      this.selectedStartSector = 1;
+      this.difficultyKey = Storage.getDifficulty();
+      this.difficulty = DIFFICULTIES[this.difficultyKey];
+      this.fxEnabled = Storage.getFxEnabled();
+      this.menuSubview = "main"; // main | sectors | grimoire | options
+      this.resetConfirmTimer = 0;
+      this.menuSparkTimer = 0;
       this.sector = SectorManager.getDefinition(1);
       this.sectorKills = 0;
       this.spawnTimer = 0.8;
@@ -2215,10 +2268,13 @@
       this.dpr = 1;
 
       this._cacheDOM();
+      this._buildSectorGrid();
+      this._rebuildHullPips();
       this._bindUI();
       this._setupCanvasResolution();
-      this._loadSector(1, true);
-      this._syncMenuHighScore();
+      this._applyFxSetting();
+      this._loadSector(this.selectedStartSector, true);
+      this._syncMenuState();
       this._syncAudioIcon();
 
       window.addEventListener("resize", () => this._setupCanvasResolution());
@@ -2227,6 +2283,7 @@
 
     _cacheDOM() {
       this.dom = {
+        stageFrame: document.getElementById("stageFrame"),
         hud: document.getElementById("hud"),
         scoreVal: document.getElementById("scoreVal"),
         highScoreVal: document.getElementById("highScoreVal"),
@@ -2247,10 +2304,31 @@
         touchControls: document.getElementById("touchControls"),
 
         menuOverlay: document.getElementById("menuOverlay"),
+        menuMainView: document.getElementById("menuMainView"),
+        sectorsView: document.getElementById("sectorsView"),
+        grimoireView: document.getElementById("grimoireView"),
+        optionsView: document.getElementById("optionsView"),
         menuHighScore: document.getElementById("menuHighScore"),
+        menuSelectedSector: document.getElementById("menuSelectedSector"),
+        menuDifficultyBadge: document.getElementById("menuDifficultyBadge"),
         playBtn: document.getElementById("playBtn"),
+        playBtnLabel: document.getElementById("playBtnLabel"),
+        sectorsBtn: document.getElementById("sectorsBtn"),
+        sectorsBackBtn: document.getElementById("sectorsBackBtn"),
+        sectorsLaunchBtn: document.getElementById("sectorsLaunchBtn"),
+        sectorGrid: document.getElementById("sectorGrid"),
         howToBtn: document.getElementById("howToBtn"),
-        howToPanel: document.getElementById("howToPanel"),
+        grimoireBackBtn: document.getElementById("grimoireBackBtn"),
+        optionsBtn: document.getElementById("optionsBtn"),
+        optionsBackBtn: document.getElementById("optionsBackBtn"),
+        menuAudioBtn: document.getElementById("menuAudioBtn"),
+        menuAudioRune: document.getElementById("menuAudioRune"),
+        menuAudioLabel: document.getElementById("menuAudioLabel"),
+        difficultyGrid: document.getElementById("difficultyGrid"),
+        fxToggleBtn: document.getElementById("fxToggleBtn"),
+        optAudioToggleBtn: document.getElementById("optAudioToggleBtn"),
+        optHighScoreText: document.getElementById("optHighScoreText"),
+        resetBestBtn: document.getElementById("resetBestBtn"),
 
         pauseOverlay: document.getElementById("pauseOverlay"),
         resumeBtn: document.getElementById("resumeBtn"),
@@ -2272,11 +2350,12 @@
         retryBtn: document.getElementById("retryBtn"),
         gameOverMenuBtn: document.getElementById("gameOverMenuBtn")
       };
+    }
 
-      // Pre-build hull pips
+    _rebuildHullPips() {
       this.dom.hullPips.innerHTML = "";
       this.hullPipEls = [];
-      for (let i = 0; i < CONFIG.PLAYER.maxHull; i++) {
+      for (let i = 0; i < this.difficulty.maxHull; i++) {
         const pip = document.createElement("div");
         pip.className = "hull-pip active";
         this.dom.hullPips.appendChild(pip);
@@ -2284,21 +2363,177 @@
       }
     }
 
+    _buildSectorGrid() {
+      this.dom.sectorGrid.innerHTML = "";
+      this.sectorCardEls = [];
+      for (let i = 1; i <= 5; i++) {
+        const def = SectorManager.getDefinition(i);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sector-card" + (i === this.selectedStartSector ? " selected" : "");
+        btn.innerHTML = `
+          <span class="sector-roman">${Utils.toRoman(i)}</span>
+          <span class="sector-title-sm">${def.name}</span>
+          <span class="sector-meta">${def.boss ? "BOSS" : def.obelisks.length + " OBELISKS"}</span>
+        `;
+        btn.addEventListener("mouseenter", () => this.audio.playMenuHover());
+        btn.addEventListener("click", () => {
+          this.audio.unlock();
+          this.audio.playMenuClick();
+          this.selectedStartSector = i;
+          this._loadSector(i, true);
+          this._syncMenuState();
+        });
+        this.dom.sectorGrid.appendChild(btn);
+        this.sectorCardEls.push(btn);
+      }
+    }
+
+    _setMenuSubview(view) {
+      this.menuSubview = view;
+      this.dom.menuMainView.classList.toggle("hidden", view !== "main");
+      this.dom.sectorsView.classList.toggle("hidden", view !== "sectors");
+      this.dom.grimoireView.classList.toggle("hidden", view !== "grimoire");
+      this.dom.optionsView.classList.toggle("hidden", view !== "options");
+      this._resetBestCancel();
+      this._syncMenuState();
+    }
+
+    _applyFxSetting() {
+      this.dom.stageFrame.classList.toggle("fx-reduced", !this.fxEnabled);
+      this.dom.fxToggleBtn.textContent = this.fxEnabled ? "ON" : "OFF";
+      this.dom.fxToggleBtn.classList.toggle("active", this.fxEnabled);
+    }
+
+    _resetBestCancel() {
+      this.resetConfirmTimer = 0;
+      this.dom.resetBestBtn.textContent = "RESET";
+      this.dom.resetBestBtn.classList.remove("confirm");
+    }
+
     _bindUI() {
+      // Subtle hover chimes across fantasy buttons
+      document.querySelectorAll(".rune-btn, .diff-card, .toggle-chip").forEach((el) => {
+        el.addEventListener("mouseenter", () => {
+          if (this.audio.ctx && !this.audio.muted) this.audio.playMenuHover();
+        });
+      });
+
       this.dom.playBtn.addEventListener("click", () => {
         this.audio.unlock();
-        this.startNewRun();
+        this.audio.playMenuClick();
+        this.startNewRun(this.selectedStartSector);
+      });
+
+      this.dom.sectorsBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this._setMenuSubview("sectors");
+      });
+
+      this.dom.sectorsBackBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this._setMenuSubview("main");
+      });
+
+      this.dom.sectorsLaunchBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.startNewRun(this.selectedStartSector);
       });
 
       this.dom.howToBtn.addEventListener("click", () => {
-        this.dom.howToPanel.classList.toggle("hidden");
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this._setMenuSubview("grimoire");
       });
 
-      this.dom.muteBtn.addEventListener("click", () => {
+      this.dom.grimoireBackBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this._setMenuSubview("main");
+      });
+
+      this.dom.optionsBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this._setMenuSubview("options");
+      });
+
+      this.dom.optionsBackBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this._setMenuSubview("main");
+      });
+
+      const handleAudioToggle = (btn) => {
         this.audio.unlock();
         this.audio.toggleMute();
         this._syncAudioIcon();
-        this.dom.muteBtn.blur();
+        if (!this.audio.muted) this.audio.playMenuClick();
+        if (btn) btn.blur();
+      };
+
+      this.dom.menuAudioBtn.addEventListener("click", () => handleAudioToggle(this.dom.menuAudioBtn));
+      this.dom.optAudioToggleBtn.addEventListener("click", () => handleAudioToggle(this.dom.optAudioToggleBtn));
+      this.dom.muteBtn.addEventListener("click", () => handleAudioToggle(this.dom.muteBtn));
+
+      // Difficulty selection
+      this.dom.difficultyGrid.querySelectorAll(".diff-card").forEach((card) => {
+        card.addEventListener("click", () => {
+          const key = card.dataset.diff;
+          if (!DIFFICULTIES[key]) return;
+          this.audio.unlock();
+          this.audio.playMenuClick();
+          this.difficultyKey = key;
+          this.difficulty = DIFFICULTIES[key];
+          Storage.setDifficulty(key);
+          this._rebuildHullPips();
+          this._syncMenuState();
+        });
+      });
+
+      // Golden runes FX toggle
+      this.dom.fxToggleBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.fxEnabled = !this.fxEnabled;
+        Storage.setFxEnabled(this.fxEnabled);
+        this._applyFxSetting();
+      });
+
+      // Two-step safe Reset High Score button (no native confirm popup)
+      this.dom.resetBestBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        if (this.resetConfirmTimer > 0) {
+          this.highScore = 0;
+          Storage.setHighScore(0);
+          this._resetBestCancel();
+          this._syncMenuState();
+          this._syncHUD();
+        } else {
+          this.resetConfirmTimer = 3.2;
+          this.dom.resetBestBtn.textContent = "CONFIRM?";
+          this.dom.resetBestBtn.classList.add("confirm");
+        }
+      });
+
+      // Enter key launches game directly from main menu
+      window.addEventListener("keydown", (e) => {
+        if (this.state !== "MENU") return;
+        if (e.code === "Enter" && this.menuSubview === "main") {
+          e.preventDefault();
+          this.audio.unlock();
+          this.audio.playMenuClick();
+          this.startNewRun(this.selectedStartSector);
+        } else if (e.code === "Enter" && this.menuSubview === "sectors") {
+          e.preventDefault();
+          this.audio.unlock();
+          this.audio.playMenuClick();
+          this.startNewRun(this.selectedStartSector);
+        }
       });
 
       this.dom.pauseBtn.addEventListener("click", () => {
@@ -2307,17 +2542,19 @@
       });
 
       this.dom.resumeBtn.addEventListener("click", () => this.togglePause());
-      this.dom.restartBtn.addEventListener("click", () => this.startNewRun());
+      this.dom.restartBtn.addEventListener("click", () => this.startNewRun(this.selectedStartSector));
       this.dom.menuBtn.addEventListener("click", () => this.returnToMenu());
 
       this.dom.nextSectorBtn.addEventListener("click", () => {
         this.audio.unlock();
+        this.audio.playMenuClick();
         this._loadSector(this.sectorNum + 1, false);
         this._setState("PLAYING");
       });
 
       this.dom.endlessBtn.addEventListener("click", () => {
         this.audio.unlock();
+        this.audio.playMenuClick();
         this._loadSector(this.sectorNum + 1, false);
         this._setState("PLAYING");
       });
@@ -2325,7 +2562,8 @@
       this.dom.victoryMenuBtn.addEventListener("click", () => this.returnToMenu());
       this.dom.retryBtn.addEventListener("click", () => {
         this.audio.unlock();
-        this.startNewRun();
+        this.audio.playMenuClick();
+        this.startNewRun(this.sectorNum);
       });
       this.dom.gameOverMenuBtn.addEventListener("click", () => this.returnToMenu());
     }
@@ -2338,11 +2576,36 @@
     }
 
     _syncAudioIcon() {
-      this.dom.muteIcon.innerHTML = this.audio.muted ? "&#128263;" : "&#128266;";
+      const on = !this.audio.muted;
+      this.dom.muteIcon.innerHTML = on ? "&#128266;" : "&#128263;";
+      this.dom.menuAudioLabel.textContent = on ? "AUDIO: ON" : "AUDIO: OFF";
+      this.dom.menuAudioRune.textContent = on ? "\u16CB" : "\u2715";
+      this.dom.optAudioToggleBtn.textContent = on ? "ON" : "OFF";
+      this.dom.optAudioToggleBtn.classList.toggle("active", on);
+    }
+
+    _syncMenuState() {
+      this.dom.menuHighScore.textContent = Utils.formatNum(this.highScore);
+      this.dom.optHighScoreText.textContent = `Current record: ${Utils.formatNum(this.highScore)}`;
+      this.dom.menuSelectedSector.textContent = Utils.toRoman(this.selectedStartSector);
+      this.dom.menuDifficultyBadge.textContent = this.difficulty.label;
+      this.dom.playBtnLabel.textContent = this.selectedStartSector === 1
+        ? "AWAKEN THE BASIN"
+        : `PLAY SECTOR ${Utils.toRoman(this.selectedStartSector)}`;
+
+      if (this.sectorCardEls) {
+        this.sectorCardEls.forEach((el, idx) => {
+          el.classList.toggle("selected", idx + 1 === this.selectedStartSector);
+        });
+      }
+
+      this.dom.difficultyGrid.querySelectorAll(".diff-card").forEach((card) => {
+        card.classList.toggle("active", card.dataset.diff === this.difficultyKey);
+      });
     }
 
     _syncMenuHighScore() {
-      this.dom.menuHighScore.textContent = Utils.formatNum(this.highScore);
+      this._syncMenuState();
     }
 
     _setState(newState) {
@@ -2358,7 +2621,7 @@
       this._syncHUD();
     }
 
-    startNewRun() {
+    startNewRun(startSector = 1) {
       this.score = 0;
       this.combo = 1;
       this.comboTimer = 0;
@@ -2367,13 +2630,17 @@
       this.totalOverloads = 0;
       this.overloadCharge = 50;
       this.player.reset();
-      this._loadSector(1, false);
+      this.player.maxHull = this.difficulty.maxHull;
+      this.player.hull = this.difficulty.maxHull;
+      this._rebuildHullPips();
+      this._loadSector(startSector, false);
       this._setState("PLAYING");
-      this.particles.spawnRing(this.player.x, this.player.y, 12, 110, CONFIG.COLORS.voltCyan, 3, 0.45);
+      this.particles.spawnRing(this.player.x, this.player.y, 12, 110, CONFIG.COLORS.goldBright, 3, 0.45);
     }
 
     returnToMenu() {
-      this._loadSector(1, true);
+      this._setMenuSubview("main");
+      this._loadSector(this.selectedStartSector, true);
       this._syncMenuHighScore();
       this._setState("MENU");
     }
@@ -2421,8 +2688,8 @@
         this.player.invulnTimer = 0.85;
 
         if (this.sector.boss) {
-          const bossScale = 1 + (num - 5) * 0.22;
-          this.boss = new Enemy("boss", CONFIG.ARENA.cx, CONFIG.ARENA.top + 88, Math.max(1, bossScale));
+          const bossScale = (1 + (num - 5) * 0.22) * this.difficulty.hpScale;
+          this.boss = new Enemy("boss", CONFIG.ARENA.cx, CONFIG.ARENA.top + 88, Math.max(0.8, bossScale));
           this.enemies.push(this.boss);
           this.particles.spawnText(CONFIG.ARENA.cx, CONFIG.ARENA.cy - 40, "STORM LEVIATHAN AWAKENS", "#ff9d8a", 24, 1.5);
         } else {
@@ -2476,7 +2743,7 @@
     }
 
     _addScore(points, x, y, showText = false, labelPrefix = "+") {
-      const gained = Math.round(points * this.combo);
+      const gained = Math.round(points * this.combo * this.difficulty.scoreMult);
       this.score += gained;
       if (this.score > this.highScore) {
         this.highScore = this.score;
@@ -2586,7 +2853,7 @@
           sy = Utils.rand(CONFIG.ARENA.top, CONFIG.ARENA.bottom);
         }
       }
-      const scale = 1 + (this.sectorNum - 1) * 0.14;
+      const scale = (1 + (this.sectorNum - 1) * 0.14) * this.difficulty.hpScale;
       this.enemies.push(new Enemy(kind, sx, sy, scale));
     }
 
@@ -2668,7 +2935,10 @@
         this._syncAudioIcon();
       }
       if (this.input.consume("pauseQueued")) {
-        if (this.state === "PLAYING" || this.state === "PAUSED") {
+        if (this.state === "MENU" && this.menuSubview !== "main") {
+          this.audio.playMenuClick();
+          this._setMenuSubview("main");
+        } else if (this.state === "PLAYING" || this.state === "PAUSED") {
           this.togglePause();
         }
       }
@@ -2677,12 +2947,32 @@
     _update(dt) {
       this.background.update(dt);
 
+      if (this.resetConfirmTimer > 0) {
+        this.resetConfirmTimer -= dt;
+        if (this.resetConfirmTimer <= 0) this._resetBestCancel();
+      }
+
       if (this.shakeMag > 0) this.shakeMag = Math.max(0, this.shakeMag - dt * 36);
       if (this.screenFlash > 0) this.screenFlash = Math.max(0, this.screenFlash - dt * 1.9);
 
       if (this.state === "MENU") {
-        // Gentle idle obelisk pulse & dust in live menu backdrop
+        // Gentle idle obelisk pulse & glowing golden rune sparks in live menu backdrop
         for (const ob of this.obelisks) ob.update(dt, false);
+        if (this.fxEnabled) {
+          this.menuSparkTimer -= dt;
+          if (this.menuSparkTimer <= 0) {
+            this.menuSparkTimer = 0.085;
+            this.particles.spawnSpark(
+              Utils.rand(80, CONFIG.WIDTH - 80),
+              Utils.rand(CONFIG.HEIGHT - 40, CONFIG.HEIGHT - 160),
+              Utils.rand(-18, 18),
+              Utils.rand(-52, -24),
+              Math.random() < 0.78 ? "#ffd875" : "#57f0ff",
+              Utils.rand(2.1, 3.8),
+              Utils.rand(1.1, 2.0)
+            );
+          }
+        }
         this.particles.update(dt);
         return;
       }
@@ -2795,7 +3085,7 @@
       if (this.sector.stormRate > 0) {
         this.stormTimer -= dt;
         if (this.stormTimer <= 0) {
-          this.stormTimer = this.sector.stormRate * Utils.rand(0.85, 1.18);
+          this.stormTimer = this.sector.stormRate * this.difficulty.stormMult * Utils.rand(0.85, 1.18);
           const hx = Utils.clamp(this.player.x + Utils.rand(-150, 150), CONFIG.ARENA.left + 60, CONFIG.ARENA.right - 60);
           const hy = Utils.clamp(this.player.y + Utils.rand(-110, 110), CONFIG.ARENA.top + 60, CONFIG.ARENA.bottom - 60);
           this.hazards.push(new StormHazard(hx, hy));

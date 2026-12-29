@@ -32,7 +32,7 @@
           <div class="hud-panel hud-center-panel">
             <div class="hud-sector-row">
               <span class="hud-sector-name" id="sectorLabel">SECTOR I</span>
-              <span class="hud-link-chip" id="linkStatus">0/3 LINKED</span>
+              <span class="hud-link-chip" id="linkStatus">0 LINKS</span>
             </div>
             <div class="hud-progress-track" aria-label="Wave progress">
               <div class="hud-progress-fill" id="waveProgressFill"></div>
@@ -94,95 +94,325 @@
         </div>
       </div>
 
-      <!-- Title Overlay -->
-      <section class="overlay overlay-menu" id="menuOverlay">
-        <div class="menu-card">
-          <img class="emblem" src="assets/obelisk-emblem.svg" alt="Desert Obelisk emblem" width="96" height="96" />
-          <div class="title-eyebrow">ANCIENT DESERT ARCADE</div>
+      <!-- ================================================================
+           FANTASY MAIN MENU OVERLAY WITH GLOWING GOLDEN RUNES
+           ================================================================ -->
+      <section class="overlay overlay-menu" id="menuOverlay" aria-label="Main Menu">
+        <!-- Ambient rotating golden rune circles behind the menu -->
+        <div class="rune-stage" aria-hidden="true">
+          <div class="rune-halo"></div>
+          <svg class="rune-wheel rune-wheel-outer" viewBox="0 0 600 600">
+            <defs>
+              <path id="outerRunePath" d="M 300,300 m -245,0 a 245,245 0 1,1 490,0 a 245,245 0 1,1 -490,0" />
+            </defs>
+            <circle cx="300" cy="300" r="268" fill="none" stroke="rgba(255,212,118,0.22)" stroke-width="1.2" stroke-dasharray="3 9" />
+            <circle cx="300" cy="300" r="224" fill="none" stroke="rgba(255,204,98,0.28)" stroke-width="1.4" />
+            <text class="rune-ring-text">
+              <textPath href="#outerRunePath" startOffset="0%">
+                &#x16A0; &#x16DF; &#x16B1; &#x16A8; &#x16CB; &#x16C9; &#x16DE; &#x16B7; &#x16A6; &#x16D2; &#x16C1; &#x16BA; &#x16A2; &#x16D7; &#x16CF; &#x16B9; &#x16A0; &#x16DF; &#x16B1; &#x16A8; &#x16CB; &#x16C9; &#x16DE; &#x16B7;
+              </textPath>
+            </text>
+          </svg>
+          <svg class="rune-wheel rune-wheel-inner" viewBox="0 0 460 460">
+            <circle cx="230" cy="230" r="196" fill="none" stroke="rgba(255,222,138,0.34)" stroke-width="1.5" stroke-dasharray="18 8 4 8" />
+            <polygon points="230,28 405,129 405,331 230,432 55,331 55,129" fill="none" stroke="rgba(243,190,104,0.24)" stroke-width="1.2" />
+            <polygon points="230,43 392,324 68,324" fill="none" stroke="rgba(87,240,255,0.16)" stroke-width="1" />
+            <polygon points="230,417 68,136 392,136" fill="none" stroke="rgba(87,240,255,0.16)" stroke-width="1" />
+          </svg>
+
+          <!-- Floating glowing golden rune glyphs -->
+          <span class="floating-rune r1">&#x16A0;</span>
+          <span class="floating-rune r2">&#x16DF;</span>
+          <span class="floating-rune r3">&#x16CB;</span>
+          <span class="floating-rune r4">&#x16B1;</span>
+          <span class="floating-rune r5">&#x16C9;</span>
+          <span class="floating-rune r6">&#x16DE;</span>
+          <span class="floating-rune r7">&#x16A8;</span>
+          <span class="floating-rune r8">&#x16CF;</span>
+        </div>
+
+        <!-- Primary Fantasy Menu Card -->
+        <div class="menu-card fantasy-frame" id="menuMainView">
+          <!-- Ornate corner filigree -->
+          <span class="corner-rune tl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
+
+          <!-- Vertical side glyph strips -->
+          <div class="rune-pillar rune-pillar-left" aria-hidden="true">
+            <img src="assets/glyph-sun.svg" alt="" />
+            <img src="assets/glyph-volt.svg" alt="" />
+            <img src="assets/glyph-eye.svg" alt="" />
+            <img src="assets/glyph-diamond.svg" alt="" />
+          </div>
+          <div class="rune-pillar rune-pillar-right" aria-hidden="true">
+            <img src="assets/glyph-diamond.svg" alt="" />
+            <img src="assets/glyph-eye.svg" alt="" />
+            <img src="assets/glyph-volt.svg" alt="" />
+            <img src="assets/glyph-sun.svg" alt="" />
+          </div>
+
+          <div class="crest-wrap">
+            <div class="crest-aura" aria-hidden="true"></div>
+            <img class="emblem" src="assets/obelisk-emblem.svg" alt="Desert Obelisk emblem" width="96" height="96" />
+          </div>
+
+          <div class="title-eyebrow">
+            <span class="rune-sep">&#x16DF;</span>
+            SANCTUM OF THE SANDS
+            <span class="rune-sep">&#x16DF;</span>
+          </div>
+
           <h1 class="game-title">OBELISK VOLTAGE</h1>
-          <div class="game-subtitle">DESERT MONOLITHS</div>
 
+          <div class="rune-divider" aria-hidden="true">
+            <span class="line"></span>
+            <span class="sigil">&#x2726;</span>
+            <span class="subtitle-in-divider">DESERT MONOLITHS</span>
+            <span class="sigil">&#x2726;</span>
+            <span class="line"></span>
+          </div>
+
+          <!-- Status strip -->
           <div class="menu-stats">
-            <span>HIGH SCORE: <strong id="menuHighScore">0</strong></span>
-            <span class="dot-sep">&bull;</span>
-            <span>5 SECTORS + ENDLESS</span>
+            <span class="stat-pill">BEST <strong id="menuHighScore">0</strong></span>
+            <span class="stat-pill">SECTOR <strong id="menuSelectedSector">I</strong></span>
+            <span class="stat-pill">MODE <strong id="menuDifficultyBadge">WARDEN</strong></span>
           </div>
 
-          <div class="menu-buttons">
-            <button class="btn btn-primary" id="playBtn" type="button">AWAKEN THE BASIN</button>
-            <button class="btn btn-secondary" id="howToBtn" type="button">HOW TO PLAY</button>
-          </div>
+          <!-- Fully Working Fantasy Menu Buttons -->
+          <div class="fantasy-menu-nav">
+            <button class="rune-btn rune-btn-primary" id="playBtn" type="button">
+              <span class="btn-rune">&#x16A0;</span>
+              <span class="btn-label" id="playBtnLabel">AWAKEN THE BASIN</span>
+              <span class="btn-rune">&#x16A0;</span>
+            </button>
 
-          <div class="how-to-panel hidden" id="howToPanel">
-            <div class="control-grid">
-              <div><kbd>WASD</kbd> / <kbd>&larr;&uarr;&darr;&rarr;</kbd><span>Pilot Relay Skimmer</span></div>
-              <div><kbd>MOUSE</kbd> + <kbd>LMB</kbd><span>Aim &amp; Fire Arc Bolts</span></div>
-              <div><kbd>E</kbd> / <kbd>RMB</kbd><span>Trigger Chain Overload</span></div>
-              <div><kbd>SPACE</kbd> / <kbd>SHIFT</kbd><span>Phase Dash (Invulnerable)</span></div>
+            <div class="rune-btn-row">
+              <button class="rune-btn rune-btn-gold" id="sectorsBtn" type="button">
+                <span class="btn-rune">&#x16DF;</span>
+                <span class="btn-label">SECTORS</span>
+              </button>
+              <button class="rune-btn rune-btn-gold" id="howToBtn" type="button">
+                <span class="btn-rune">&#x16B1;</span>
+                <span class="btn-label">GRIMOIRE</span>
+              </button>
             </div>
-            <p class="tip-line">
-              Shoot or skim near <strong>Obelisks</strong> to charge them to 100%. Charged neighbors snap together with crackling <strong>Voltage Arcs</strong> that slice enemies. Press <strong>E / RMB</strong> when Overload is ready to detonate every linked monolith!
-            </p>
+
+            <div class="rune-btn-row">
+              <button class="rune-btn rune-btn-subtle" id="optionsBtn" type="button">
+                <span class="btn-rune">&#x16C9;</span>
+                <span class="btn-label">OPTIONS</span>
+              </button>
+              <button class="rune-btn rune-btn-subtle" id="menuAudioBtn" type="button">
+                <span class="btn-rune" id="menuAudioRune">&#x16CB;</span>
+                <span class="btn-label" id="menuAudioLabel">AUDIO: ON</span>
+              </button>
+            </div>
           </div>
 
           <div class="controls-strip">
             <span><kbd>WASD</kbd> Move</span>
-            <span><kbd>LMB</kbd> Shoot / Charge</span>
+            <span><kbd>LMB</kbd> Fire / Charge</span>
             <span><kbd>E</kbd> / <kbd>RMB</kbd> Overload</span>
             <span><kbd>SPACE</kbd> Dash</span>
-            <span><kbd>M</kbd> Audio</span>
+            <span><kbd>ENTER</kbd> Play</span>
+          </div>
+        </div>
+
+        <!-- SECTOR SELECT VIEW -->
+        <div class="menu-card fantasy-frame menu-subview hidden" id="sectorsView">
+          <span class="corner-rune tl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
+
+          <div class="title-eyebrow"><span class="rune-sep">&#x16DF;</span> ATLAS OF MONOLITHS <span class="rune-sep">&#x16DF;</span></div>
+          <h2 class="subview-title">CHOOSE SECTOR</h2>
+          <p class="subview-desc">Select any desert basin to preview its sky and monolith ring, then launch directly inside.</p>
+
+          <div class="sector-grid" id="sectorGrid"></div>
+
+          <div class="rune-btn-row subview-actions">
+            <button class="rune-btn rune-btn-subtle" id="sectorsBackBtn" type="button">
+              <span class="btn-label">&larr; BACK</span>
+            </button>
+            <button class="rune-btn rune-btn-primary" id="sectorsLaunchBtn" type="button">
+              <span class="btn-rune">&#x16A0;</span>
+              <span class="btn-label">ENTER SECTOR</span>
+              <span class="btn-rune">&#x16A0;</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- GRIMOIRE (HOW TO PLAY) VIEW -->
+        <div class="menu-card fantasy-frame menu-subview hidden" id="grimoireView">
+          <span class="corner-rune tl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
+
+          <div class="title-eyebrow"><span class="rune-sep">&#x16B1;</span> ANCIENT CODEX <span class="rune-sep">&#x16B1;</span></div>
+          <h2 class="subview-title">GRIMOIRE</h2>
+
+          <div class="control-grid">
+            <div><kbd>WASD</kbd> / <kbd>&larr;&uarr;&darr;&rarr;</kbd><span>Pilot the Relay Skimmer</span></div>
+            <div><kbd>MOUSE</kbd> + <kbd>LMB</kbd><span>Fire Arc Bolts &amp; Charge Obelisks</span></div>
+            <div><kbd>E</kbd> / <kbd>Q</kbd> / <kbd>RMB</kbd><span>Unleash Chain Overload / Arc Nova</span></div>
+            <div><kbd>SPACE</kbd> / <kbd>SHIFT</kbd><span>Phase Dash (Brief Invulnerability)</span></div>
+          </div>
+
+          <div class="grimoire-lore">
+            <div class="lore-item">
+              <img src="assets/glyph-sun.svg" alt="" />
+              <div><strong>Awaken Monoliths</strong> &mdash; Shoot uncharged obelisks or glide nearby to channel voltage until their capstones levitate.</div>
+            </div>
+            <div class="lore-item">
+              <img src="assets/glyph-volt.svg" alt="" />
+              <div><strong>Weave Voltage Arcs</strong> &mdash; Charged neighbors snap together with crackling plasma beams that vaporize enemies crossing them.</div>
+            </div>
+            <div class="lore-item">
+              <img src="assets/glyph-eye.svg" alt="" />
+              <div><strong>Chain Overload</strong> &mdash; At 100% Capacitor, trigger Overload to detonate every active arc, clear enemy orbs, and heal Hull at 4+ links.</div>
+            </div>
+            <div class="lore-item">
+              <img src="assets/glyph-diamond.svg" alt="" />
+              <div><strong>Watch for Weavers</strong> &mdash; Violet Void Weavers drain charged obelisks. Armored Bastions take extra damage from Voltage Arcs!</div>
+            </div>
+          </div>
+
+          <div class="rune-btn-row subview-actions">
+            <button class="rune-btn rune-btn-gold" id="grimoireBackBtn" type="button">
+              <span class="btn-label">&larr; RETURN TO SANCTUM</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- OPTIONS / DIFFICULTY VIEW -->
+        <div class="menu-card fantasy-frame menu-subview hidden" id="optionsView">
+          <span class="corner-rune tl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
+
+          <div class="title-eyebrow"><span class="rune-sep">&#x16C9;</span> RITES OF TRIAL <span class="rune-sep">&#x16C9;</span></div>
+          <h2 class="subview-title">OPTIONS</h2>
+
+          <div class="option-block">
+            <div class="option-label">TRIAL DIFFICULTY</div>
+            <div class="diff-grid" id="difficultyGrid">
+              <button class="diff-card" data-diff="acolyte" type="button">
+                <span class="diff-name">ACOLYTE</span>
+                <span class="diff-meta">6 Hull &bull; Gentle Storm</span>
+              </button>
+              <button class="diff-card active" data-diff="warden" type="button">
+                <span class="diff-name">WARDEN</span>
+                <span class="diff-meta">5 Hull &bull; Standard Trial</span>
+              </button>
+              <button class="diff-card" data-diff="pharaoh" type="button">
+                <span class="diff-name">PHARAOH</span>
+                <span class="diff-meta">4 Hull &bull; 1.5x Score</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="option-row">
+            <div class="option-info">
+              <div class="option-label">GOLDEN RUNES &amp; FX</div>
+              <div class="option-sub">Ambient floating runes and shimmer</div>
+            </div>
+            <button class="toggle-chip active" id="fxToggleBtn" type="button">ON</button>
+          </div>
+
+          <div class="option-row">
+            <div class="option-info">
+              <div class="option-label">SOUND &amp; DESERT WIND</div>
+              <div class="option-sub">Procedural Web Audio effects</div>
+            </div>
+            <button class="toggle-chip active" id="optAudioToggleBtn" type="button">ON</button>
+          </div>
+
+          <div class="option-row">
+            <div class="option-info">
+              <div class="option-label">SAVED HIGH SCORE</div>
+              <div class="option-sub" id="optHighScoreText">Current record: 0</div>
+            </div>
+            <button class="toggle-chip danger-chip" id="resetBestBtn" type="button">RESET</button>
+          </div>
+
+          <div class="rune-btn-row subview-actions">
+            <button class="rune-btn rune-btn-gold" id="optionsBackBtn" type="button">
+              <span class="btn-label">&larr; DONE</span>
+            </button>
           </div>
         </div>
       </section>
 
       <!-- Pause Overlay -->
       <section class="overlay hidden" id="pauseOverlay">
-        <div class="modal-card">
-          <div class="title-eyebrow">CIRCUIT SUSPENDED</div>
+        <div class="modal-card fantasy-frame">
+          <span class="corner-rune tl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16DF;</span> CIRCUIT SUSPENDED <span class="rune-sep">&#x16DF;</span></div>
           <h2 class="modal-title">PAUSED</h2>
           <div class="modal-buttons">
-            <button class="btn btn-primary" id="resumeBtn" type="button">RESUME</button>
-            <button class="btn btn-secondary" id="restartBtn" type="button">RESTART RUN</button>
-            <button class="btn btn-ghost" id="menuBtn" type="button">MAIN MENU</button>
+            <button class="rune-btn rune-btn-primary" id="resumeBtn" type="button"><span class="btn-label">RESUME</span></button>
+            <button class="rune-btn rune-btn-gold" id="restartBtn" type="button"><span class="btn-label">RESTART RUN</span></button>
+            <button class="rune-btn rune-btn-subtle" id="menuBtn" type="button"><span class="btn-label">MAIN MENU</span></button>
           </div>
         </div>
       </section>
 
       <!-- Sector Clear Overlay -->
       <section class="overlay hidden" id="sectorClearOverlay">
-        <div class="modal-card modal-gold">
-          <div class="title-eyebrow">RESONANCE STABILIZED</div>
+        <div class="modal-card fantasy-frame modal-gold">
+          <span class="corner-rune tl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16A0;</span> RESONANCE STABILIZED <span class="rune-sep">&#x16A0;</span></div>
           <h2 class="modal-title" id="clearTitle">SECTOR I CLEAR</h2>
           <div class="summary-grid" id="clearStats"></div>
           <div class="modal-buttons">
-            <button class="btn btn-primary" id="nextSectorBtn" type="button">NEXT SECTOR</button>
+            <button class="rune-btn rune-btn-primary" id="nextSectorBtn" type="button"><span class="btn-label">NEXT SECTOR</span></button>
           </div>
         </div>
       </section>
 
       <!-- Victory Overlay -->
       <section class="overlay hidden" id="victoryOverlay">
-        <div class="modal-card modal-gold">
+        <div class="modal-card fantasy-frame modal-gold">
+          <span class="corner-rune tl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
           <img class="emblem emblem-sm" src="assets/obelisk-emblem.svg" alt="" width="72" height="72" />
-          <div class="title-eyebrow">THE BASIN REMEMBERS</div>
+          <div class="title-eyebrow"><span class="rune-sep">&#x16A0;</span> THE BASIN REMEMBERS <span class="rune-sep">&#x16A0;</span></div>
           <h2 class="modal-title">CROWN OF RA RESTORED</h2>
           <div class="summary-grid" id="victoryStats"></div>
           <div class="modal-buttons">
-            <button class="btn btn-primary" id="endlessBtn" type="button">ENDLESS ASCENSION</button>
-            <button class="btn btn-secondary" id="victoryMenuBtn" type="button">MAIN MENU</button>
+            <button class="rune-btn rune-btn-primary" id="endlessBtn" type="button"><span class="btn-label">ENDLESS ASCENSION</span></button>
+            <button class="rune-btn rune-btn-subtle" id="victoryMenuBtn" type="button"><span class="btn-label">MAIN MENU</span></button>
           </div>
         </div>
       </section>
 
       <!-- Game Over Overlay -->
       <section class="overlay hidden" id="gameOverOverlay">
-        <div class="modal-card modal-crimson">
+        <div class="modal-card fantasy-frame modal-crimson">
+          <span class="corner-rune tl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune tr" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune bl" aria-hidden="true">&#x2726;</span>
+          <span class="corner-rune br" aria-hidden="true">&#x2726;</span>
           <div class="title-eyebrow">CONDUIT COLLAPSED</div>
           <h2 class="modal-title">SIGNAL LOST</h2>
           <div class="summary-grid" id="gameOverStats"></div>
           <div class="modal-buttons">
-            <button class="btn btn-primary" id="retryBtn" type="button">RETRY</button>
-            <button class="btn btn-secondary" id="gameOverMenuBtn" type="button">MAIN MENU</button>
+            <button class="rune-btn rune-btn-primary" id="retryBtn" type="button"><span class="btn-label">RETRY</span></button>
+            <button class="rune-btn rune-btn-subtle" id="gameOverMenuBtn" type="button"><span class="btn-label">MAIN MENU</span></button>
           </div>
         </div>
       </section>
