@@ -39,6 +39,24 @@
             </div>
           </div>
 
+          <!-- Dynamic Voltage HUD -->
+          <div class="hud-panel hud-voltage-panel" id="voltagePanel" aria-label="Dynamic Voltage Readout">
+            <div class="volt-top-row">
+              <span class="hud-label">VOLTAGE</span>
+              <span class="volt-state-chip" id="voltageState">NOMINAL</span>
+            </div>
+            <div class="volt-main-row">
+              <span class="volt-readout"><strong id="voltageVal">0.0</strong><small>kV</small></span>
+              <svg class="volt-wave" viewBox="0 0 88 22" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="0" y1="11" x2="88" y2="11" stroke="rgba(255,214,128,0.16)" stroke-width="1" />
+                <polyline id="voltageWaveLine" fill="none" stroke="#57f0ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="0,11 88,11" />
+              </svg>
+            </div>
+            <div class="volt-track">
+              <div class="volt-fill" id="voltageFill"></div>
+            </div>
+          </div>
+
           <div class="hud-actions">
             <button class="icon-btn" id="muteBtn" type="button" title="Toggle Audio (M)" aria-label="Toggle audio">
               <span id="muteIcon">&#128266;</span>
@@ -58,9 +76,31 @@
         </div>
 
         <div class="hud-bottom">
-          <div class="hud-panel hud-hull-panel">
-            <span class="hud-label">HULL</span>
-            <div class="hull-pips" id="hullPips"></div>
+          <div class="hud-left-cluster">
+            <div class="hud-panel hud-hull-panel">
+              <span class="hud-label">HULL</span>
+              <div class="hull-pips" id="hullPips"></div>
+            </div>
+
+            <!-- Twin Motor Status Panel -->
+            <div class="hud-panel hud-motors-panel" id="motorsPanel" aria-label="Twin Motor Status">
+              <div class="motor-header">
+                <span class="hud-label">TWIN MOTORS</span>
+                <span class="motor-sync" id="motorSyncBadge">SYNC</span>
+              </div>
+              <div class="motor-row">
+                <span class="motor-tag">L</span>
+                <div class="motor-track"><div class="motor-fill" id="motorLeftFill"></div></div>
+                <span class="motor-pct" id="motorLeftVal">0%</span>
+                <span class="motor-state" id="motorLeftState">IDLE</span>
+              </div>
+              <div class="motor-row">
+                <span class="motor-tag">R</span>
+                <div class="motor-track"><div class="motor-fill" id="motorRightFill"></div></div>
+                <span class="motor-pct" id="motorRightVal">0%</span>
+                <span class="motor-state" id="motorRightState">IDLE</span>
+              </div>
+            </div>
           </div>
 
           <div class="hud-panel hud-capacitor-panel" id="capacitorPanel">
@@ -73,12 +113,34 @@
             </div>
           </div>
 
-          <div class="hud-panel hud-dash-panel">
-            <span class="hud-label">DASH</span>
-            <div class="dash-track">
-              <div class="dash-fill" id="dashFill"></div>
+          <div class="hud-right-cluster">
+            <!-- Alert Timer Control Panel -->
+            <div class="hud-panel hud-alert-panel" id="alertPanel" aria-label="Alert Timer Control">
+              <div class="alert-top-row">
+                <span class="hud-label">ALERT TIMER</span>
+                <span class="alert-status" id="alertStatus">LIVE</span>
+              </div>
+              <div class="alert-mid-row">
+                <span class="alert-time" id="alertTimeVal">00:12</span>
+                <div class="alert-controls">
+                  <button class="alert-btn" id="alertDecBtn" type="button" title="Decrease alert interval (-5s)" aria-label="Decrease alert interval">&minus;</button>
+                  <button class="alert-btn" id="alertIncBtn" type="button" title="Increase alert interval (+5s)" aria-label="Increase alert interval">+</button>
+                  <button class="alert-btn alert-btn-wide" id="alertToggleBtn" type="button" title="Hold or Resume Alert Timer">HOLD</button>
+                  <button class="alert-btn alert-btn-fire" id="alertTriggerBtn" type="button" title="Trigger Storm Alert Now">!</button>
+                </div>
+              </div>
+              <div class="alert-track">
+                <div class="alert-fill" id="alertFill"></div>
+              </div>
             </div>
-            <span class="key-cap">SPACE</span>
+
+            <div class="hud-panel hud-dash-panel">
+              <span class="hud-label">DASH</span>
+              <div class="dash-track">
+                <div class="dash-fill" id="dashFill"></div>
+              </div>
+              <span class="key-cap">SPACE</span>
+            </div>
           </div>
         </div>
       </div>

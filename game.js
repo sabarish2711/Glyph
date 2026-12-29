@@ -71,8 +71,8 @@
 
   const DIFFICULTIES = {
     acolyte: { key: "acolyte", label: "ACOLYTE", maxHull: 6, hpScale: 0.82, scoreMult: 0.85, stormMult: 1.35 },
-    warden:  { key: "warden",  label: "WARDEN",  maxHull: 5, hpScale: 1.0,  scoreMult: 1.0,  stormMult: 1.0 },
-    pharaoh: { key: "pharaoh", label: "PHARAOH", maxHull: 4, hpScale: 1.25, scoreMult: 1.5,  stormMult: 0.78 }
+    warden: { key: "warden", label: "WARDEN", maxHull: 5, hpScale: 1.0, scoreMult: 1.0, stormMult: 1.0 },
+    pharaoh: { key: "pharaoh", label: "PHARAOH", maxHull: 4, hpScale: 1.25, scoreMult: 1.5, stormMult: 0.78 }
   };
 
   /* ========================================================================
@@ -212,7 +212,7 @@
     unlock() {
       if (this.ctx) {
         if (this.ctx.state === "suspended") {
-          this.ctx.resume().catch(() => {});
+          this.ctx.resume().catch(() => { });
         }
         return;
       }
@@ -1986,28 +1986,61 @@
   }
 
   /* ========================================================================
-     11. BACKGROUND RENDERER — Sun-baked desert basin, eclipse, dunes, dust
+     11. BACKGROUND RENDERER — Desert Fantasy Sky, Sandstone Monolith Court,
+         and Central Stone Walkway
      ======================================================================== */
   class BackgroundRenderer {
     constructor() {
       this.dustMotes = [];
-      for (let i = 0; i < 42; i++) {
+      for (let i = 0; i < 48; i++) {
         this.dustMotes.push({
           x: Math.random() * CONFIG.WIDTH,
           y: Math.random() * CONFIG.HEIGHT,
           r: Utils.rand(1, 2.8),
           vx: Utils.rand(14, 42),
-          vy: Utils.rand(-6, 8),
-          alpha: Utils.rand(0.18, 0.52)
+          vy: Utils.rand(-7, 6),
+          alpha: Utils.rand(0.16, 0.54),
+          gold: Math.random() < 0.72
         });
       }
       this.stars = [];
-      for (let i = 0; i < 55; i++) {
+      for (let i = 0; i < 72; i++) {
         this.stars.push({
           x: Math.random() * CONFIG.WIDTH,
-          y: Math.random() * 195,
-          r: Utils.rand(0.7, 1.8),
+          y: Math.random() * 198,
+          r: Utils.rand(0.7, 2.0),
           twinkle: Math.random() * Math.PI * 2
+        });
+      }
+      this.sandStreaks = [];
+      for (let i = 0; i < 6; i++) {
+        this.sandStreaks.push({
+          x: Math.random() * CONFIG.WIDTH,
+          y: Utils.rand(255, 675),
+          len: Utils.rand(160, 320),
+          spd: Utils.rand(32, 68),
+          alpha: Utils.rand(0.05, 0.11)
+        });
+      }
+      // Brazier pillars framing the sandstone monolith court
+      this.braziers = [
+        { x: 112, y: 196 },
+        { x: 1168, y: 196 },
+        { x: 112, y: 586 },
+        { x: 1168, y: 586 },
+        { x: 522, y: 146 },
+        { x: 758, y: 146 }
+      ];
+      // Deterministic cracks/sand drift accents on court flagstones
+      this.courtPavers = [];
+      for (let i = 0; i < 18; i++) {
+        this.courtPavers.push({
+          x: Utils.rand(160, 1120),
+          y: Utils.rand(175, 605),
+          w: Utils.rand(34, 72),
+          h: Utils.rand(16, 30),
+          alpha: Utils.rand(0.08, 0.18),
+          dark: Math.random() < 0.5
         });
       }
       this.time = 0;
@@ -2022,60 +2055,137 @@
         if (m.y < -10) m.y = CONFIG.HEIGHT + 10;
         if (m.y > CONFIG.HEIGHT + 10) m.y = -10;
       }
+      for (const s of this.sandStreaks) {
+        s.x += s.spd * dt;
+        if (s.x - s.len > CONFIG.WIDTH) {
+          s.x = -Utils.rand(60, 200);
+          s.y = Utils.rand(255, 675);
+        }
+      }
     }
 
     draw(ctx, skyPalette) {
       const [c0, c1, c2, c3] = skyPalette || ["#1a1b30", "#65332f", "#c9743c", "#ecb264"];
 
-      // Twilight desert sky gradient
+      this._drawFantasySky(ctx, c0, c1, c2, c3);
+      this._drawHorizonArchitecture(ctx, c1);
+      this._drawDesertFloorAndDunes(ctx);
+      this._drawSandstoneCourt(ctx);
+      this._drawCentralStoneWalkway(ctx);
+      this._drawSanctumMedallion(ctx);
+      this._drawCourtBraziersAndPillars(ctx);
+      this._drawForegroundAtmosphere(ctx);
+    }
+
+    _drawFantasySky(ctx, c0, c1, c2, c3) {
       const sky = ctx.createLinearGradient(0, 0, 0, 290);
       sky.addColorStop(0, c0);
-      sky.addColorStop(0.45, c1);
-      sky.addColorStop(0.82, c2);
+      sky.addColorStop(0.42, c1);
+      sky.addColorStop(0.78, c2);
       sky.addColorStop(1, c3);
       ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, CONFIG.WIDTH, 300);
+      ctx.fillRect(0, 0, CONFIG.WIDTH, 305);
 
-      // Subtle upper stars
+      // Soft fantasy celestial ribbons (warm gold & mystic teal wisps)
+      ctx.save();
+      const ribbonGrad = ctx.createLinearGradient(120, 40, 1160, 150);
+      ribbonGrad.addColorStop(0, "rgba(87, 240, 255, 0)");
+      ribbonGrad.addColorStop(0.32, "rgba(255, 212, 128, 0.11)");
+      ribbonGrad.addColorStop(0.68, "rgba(87, 240, 255, 0.08)");
+      ribbonGrad.addColorStop(1, "rgba(255, 212, 128, 0)");
+      ctx.strokeStyle = ribbonGrad;
+      ctx.lineWidth = 26;
+      ctx.beginPath();
+      ctx.moveTo(80, 112);
+      ctx.bezierCurveTo(
+        390, 38 + Math.sin(this.time * 0.25) * 14,
+        890, 165 + Math.cos(this.time * 0.22) * 14,
+        1210, 68
+      );
+      ctx.stroke();
+      ctx.restore();
+
+      // Twinkling desert night stars
       ctx.save();
       for (const s of this.stars) {
-        const a = 0.25 + (Math.sin(this.time * 1.8 + s.twinkle) * 0.5 + 0.5) * 0.55;
-        ctx.fillStyle = `rgba(255, 240, 200, ${a})`;
+        const a = 0.22 + (Math.sin(this.time * 1.9 + s.twinkle) * 0.5 + 0.5) * 0.62;
+        ctx.fillStyle = `rgba(255, 242, 208, ${a})`;
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
 
-      // Solar Eclipse Sun & Astrolabe rings
+      // Distant crescent desert moon (fantasy dual-sky feel)
+      ctx.save();
+      ctx.translate(215, 76);
+      const mGlow = ctx.createRadialGradient(0, 0, 8, 0, 0, 44);
+      mGlow.addColorStop(0, "rgba(255, 232, 178, 0.45)");
+      mGlow.addColorStop(1, "rgba(255, 232, 178, 0)");
+      ctx.fillStyle = mGlow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 44, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffe8b8";
+      ctx.beginPath();
+      ctx.arc(0, 0, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = c0;
+      ctx.beginPath();
+      ctx.arc(7, -4, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Radiant Solar Eclipse Sun & rotating golden astrolabe rings
       const sx = 640;
-      const sy = 148;
-      const sunHalo = ctx.createRadialGradient(sx, sy, 28, sx, sy, 185);
-      sunHalo.addColorStop(0, "rgba(255, 232, 160, 0.72)");
-      sunHalo.addColorStop(0.42, "rgba(240, 150, 72, 0.28)");
+      const sy = 144;
+      const sunHalo = ctx.createRadialGradient(sx, sy, 26, sx, sy, 225);
+      sunHalo.addColorStop(0, "rgba(255, 236, 170, 0.78)");
+      sunHalo.addColorStop(0.35, "rgba(244, 160, 74, 0.34)");
+      sunHalo.addColorStop(0.7, "rgba(210, 102, 52, 0.11)");
       sunHalo.addColorStop(1, "rgba(240, 150, 72, 0)");
       ctx.fillStyle = sunHalo;
       ctx.beginPath();
-      ctx.arc(sx, sy, 185, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 225, 0, Math.PI * 2);
       ctx.fill();
 
+      // Soft sunbeam rays descending onto the monolith court
       ctx.save();
       ctx.translate(sx, sy);
-      ctx.strokeStyle = "rgba(255, 224, 150, 0.24)";
+      for (let i = -3; i <= 3; i++) {
+        ctx.save();
+        ctx.rotate(i * 0.24 + Math.sin(this.time * 0.22 + i) * 0.025);
+        const ray = ctx.createLinearGradient(0, 42, 0, 260);
+        ray.addColorStop(0, "rgba(255, 234, 168, 0.16)");
+        ray.addColorStop(1, "rgba(255, 210, 120, 0)");
+        ctx.fillStyle = ray;
+        ctx.beginPath();
+        ctx.moveTo(-10, 44);
+        ctx.lineTo(10, 44);
+        ctx.lineTo(36, 265);
+        ctx.lineTo(-36, 265);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Rotating astrolabe geometry
+      ctx.strokeStyle = "rgba(255, 224, 150, 0.28)";
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(0, 0, 92, 0, Math.PI * 2);
+      ctx.arc(0, 0, 96, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.rotate(this.time * 0.08);
-      ctx.setLineDash([7, 11]);
+      ctx.rotate(this.time * 0.07);
+      ctx.setLineDash([8, 12]);
       ctx.beginPath();
-      ctx.arc(0, 0, 112, 0, Math.PI * 2);
+      ctx.arc(0, 0, 118, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
 
-      ctx.fillStyle = "#ffe5a8";
+      // Eclipse disc
+      ctx.fillStyle = "#ffebb4";
       ctx.beginPath();
       ctx.arc(sx, sy, 48, 0, Math.PI * 2);
       ctx.fill();
@@ -2084,110 +2194,585 @@
       ctx.arc(sx + 2, sy - 1, 39, 0, Math.PI * 2);
       ctx.fill();
 
-      // Distant silhouetted pyramids
-      ctx.fillStyle = "#3f2224";
-      this._drawPyramid(ctx, 190, 228, 165, 92);
-      this._drawPyramid(ctx, 325, 228, 96, 56);
-      this._drawPyramid(ctx, 1020, 228, 190, 106);
-      this._drawPyramid(ctx, 880, 228, 86, 50);
+      // Subtle floating fantasy sun-shards orbiting the horizon
+      const shards = [
+        { x: 430, y: 118, s: 12, off: 0 },
+        { x: 850, y: 112, s: 14, off: 2.1 },
+        { x: 1030, y: 86, s: 9, off: 4.0 }
+      ];
+      for (const sh of shards) {
+        const fy = sh.y + Math.sin(this.time * 1.1 + sh.off) * 7;
+        ctx.save();
+        ctx.translate(sh.x, fy);
+        ctx.fillStyle = "rgba(64, 34, 36, 0.86)";
+        ctx.strokeStyle = "rgba(255, 214, 118, 0.48)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -sh.s * 1.5);
+        ctx.lineTo(sh.s * 0.55, 0);
+        ctx.lineTo(0, sh.s * 1.1);
+        ctx.lineTo(-sh.s * 0.55, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Faint cyan-gold core
+        ctx.fillStyle = "rgba(255, 224, 130, 0.7)";
+        ctx.fillRect(-1.5, -sh.s * 0.55, 3, sh.s * 0.8);
+        ctx.restore();
+      }
+    }
+
+    _drawHorizonArchitecture(ctx) {
+      // Distant mesa plateaus
+      ctx.fillStyle = "#361e22";
+      ctx.beginPath();
+      ctx.moveTo(0, 228);
+      ctx.lineTo(0, 168);
+      ctx.lineTo(75, 162);
+      ctx.lineTo(106, 198);
+      ctx.lineTo(128, 228);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(1140, 228);
+      ctx.lineTo(1168, 174);
+      ctx.lineTo(1228, 162);
+      ctx.lineTo(CONFIG.WIDTH, 166);
+      ctx.lineTo(CONFIG.WIDTH, 228);
+      ctx.closePath();
+      ctx.fill();
+
+      // Distant silhouetted pyramids (warm sunset edge light)
+      this._drawPyramid(ctx, 185, 228, 168, 94);
+      this._drawPyramid(ctx, 318, 228, 102, 60);
+      this._drawPyramid(ctx, 1025, 228, 194, 110);
+      this._drawPyramid(ctx, 882, 228, 92, 54);
+
+      // Distant ruined sandstone temple gate framing the walkway vanish point
+      ctx.save();
+      ctx.fillStyle = "#472524";
+      // Left & right temple pylons
+      ctx.beginPath();
+      ctx.moveTo(525, 228);
+      ctx.lineTo(542, 160);
+      ctx.lineTo(582, 160);
+      ctx.lineTo(594, 228);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(686, 228);
+      ctx.lineTo(698, 160);
+      ctx.lineTo(738, 160);
+      ctx.lineTo(755, 228);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sunlit pylon edge trim
+      ctx.strokeStyle = "rgba(255, 212, 130, 0.25)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(542, 160);
+      ctx.lineTo(582, 160);
+      ctx.moveTo(698, 160);
+      ctx.lineTo(738, 160);
+      ctx.stroke();
+
+      // Distant ruined colonnade arches flanking the gate
+      for (const ax of [410, 466, 814, 870]) {
+        ctx.fillStyle = "#4c2824";
+        ctx.fillRect(ax - 7, 182, 14, 46);
+        ctx.fillRect(ax - 11, 178, 22, 6);
+      }
 
       // Far dune ridge
-      ctx.fillStyle = "#7a442d";
+      ctx.fillStyle = "#77412b";
       ctx.beginPath();
-      ctx.moveTo(0, 240);
-      ctx.quadraticCurveTo(220, 196, 480, 228);
-      ctx.quadraticCurveTo(790, 260, 1040, 212);
-      ctx.quadraticCurveTo(1180, 190, CONFIG.WIDTH, 224);
+      ctx.moveTo(0, 238);
+      ctx.quadraticCurveTo(210, 198, 465, 226);
+      ctx.quadraticCurveTo(640, 240, 815, 222);
+      ctx.quadraticCurveTo(1060, 194, CONFIG.WIDTH, 226);
       ctx.lineTo(CONFIG.WIDTH, 320);
       ctx.lineTo(0, 320);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
+    }
 
-      // Playable desert basin floor
+    _drawDesertFloorAndDunes(ctx) {
+      // Sweeping desert floor beneath the court
       const sandGrad = ctx.createLinearGradient(0, 215, 0, CONFIG.HEIGHT);
-      sandGrad.addColorStop(0, "#ba7843");
-      sandGrad.addColorStop(0.28, "#a66434");
-      sandGrad.addColorStop(0.75, "#7e4626");
-      sandGrad.addColorStop(1, "#4c281a");
+      sandGrad.addColorStop(0, "#bd7c44");
+      sandGrad.addColorStop(0.28, "#a26132");
+      sandGrad.addColorStop(0.75, "#744023");
+      sandGrad.addColorStop(1, "#412216");
       ctx.fillStyle = sandGrad;
       ctx.fillRect(0, 215, CONFIG.WIDTH, CONFIG.HEIGHT - 215);
 
-      // Sweeping dune contour highlights across basin
+      // Gentle dune ripples on outer sands
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 214, 146, 0.16)";
+      ctx.strokeStyle = "rgba(255, 214, 146, 0.14)";
       ctx.lineWidth = 2;
       for (let i = 0; i < 6; i++) {
-        const y = 248 + i * 78;
+        const y = 246 + i * 78;
         ctx.beginPath();
         ctx.moveTo(-20, y);
-        ctx.bezierCurveTo(340, y - 34, 820, y + 36, CONFIG.WIDTH + 20, y - 10);
+        ctx.bezierCurveTo(320, y - 34, 840, y + 36, CONFIG.WIDTH + 20, y - 10);
         ctx.stroke();
       }
       ctx.restore();
+    }
 
-      // Sunken ancient basin compass carved into the desert floor
+    _drawSandstoneCourt(ctx) {
+      const x = CONFIG.ARENA.left;
+      const y = CONFIG.ARENA.top;
+      const w = CONFIG.ARENA.right - CONFIG.ARENA.left;
+      const h = CONFIG.ARENA.bottom - CONFIG.ARENA.top;
+      const r = 22;
+
+      // Cast drop shadow around the raised court perimeter
+      ctx.save();
+      ctx.fillStyle = "rgba(22, 10, 8, 0.42)";
+      this._roundRect(ctx, x - 14, y - 8, w + 28, h + 28, r + 8);
+      ctx.fill();
+
+      // Outer stepped sandstone curbing
+      const rimGrad = ctx.createLinearGradient(0, y - 12, 0, y + h + 14);
+      rimGrad.addColorStop(0, "#d79e5e");
+      rimGrad.addColorStop(0.45, "#a66d3c");
+      rimGrad.addColorStop(1, "#583320");
+      ctx.fillStyle = rimGrad;
+      this._roundRect(ctx, x - 12, y - 10, w + 24, h + 22, r + 6);
+      ctx.fill();
+
+      // Inner paved sandstone courtyard deck
+      const courtGrad = ctx.createRadialGradient(
+        CONFIG.ARENA.cx, CONFIG.ARENA.cy - 20, 60,
+        CONFIG.ARENA.cx, CONFIG.ARENA.cy, 620
+      );
+      courtGrad.addColorStop(0, "#b97f4a");
+      courtGrad.addColorStop(0.5, "#9c6336");
+      courtGrad.addColorStop(1, "#6f4124");
+      ctx.fillStyle = courtGrad;
+      this._roundRect(ctx, x, y, w, h, r);
+      ctx.fill();
+
+      // Subtle clipped sandstone flagstone grid inside the court
+      ctx.save();
+      this._roundRect(ctx, x, y, w, h, r);
+      ctx.clip();
+
+      ctx.strokeStyle = "rgba(42, 22, 14, 0.24)";
+      ctx.lineWidth = 1.4;
+      const tileW = 82;
+      const tileH = 54;
+      for (let row = 0; row <= Math.ceil(h / tileH); row++) {
+        const ty = y + row * tileH;
+        ctx.beginPath();
+        ctx.moveTo(x, ty);
+        ctx.lineTo(x + w, ty);
+        ctx.stroke();
+
+        const offset = (row % 2) * (tileW * 0.5);
+        for (let col = -1; col <= Math.ceil(w / tileW); col++) {
+          const tx = x + col * tileW + offset;
+          ctx.beginPath();
+          ctx.moveTo(tx, ty);
+          ctx.lineTo(tx, ty + tileH);
+          ctx.stroke();
+        }
+      }
+
+      // Scattered weathered sandstone slabs for organic texture
+      for (const p of this.courtPavers) {
+        ctx.fillStyle = p.dark
+          ? `rgba(48, 25, 16, ${p.alpha})`
+          : `rgba(255, 222, 158, ${p.alpha})`;
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+      }
+
+      // East-West ceremonial stone causeway wings meeting the central walkway
+      const wingY = CONFIG.ARENA.cy - 26;
+      const wingH = 52;
+      const wingGrad = ctx.createLinearGradient(0, wingY, 0, wingY + wingH);
+      wingGrad.addColorStop(0, "rgba(232, 184, 118, 0.34)");
+      wingGrad.addColorStop(0.5, "rgba(205, 148, 86, 0.24)");
+      wingGrad.addColorStop(1, "rgba(116, 68, 36, 0.34)");
+      ctx.fillStyle = wingGrad;
+      ctx.fillRect(x, wingY, w, wingH);
+
+      ctx.strokeStyle = "rgba(255, 214, 134, 0.24)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, wingY);
+      ctx.lineTo(x + w, wingY);
+      ctx.moveTo(x, wingY + wingH);
+      ctx.lineTo(x + w, wingY + wingH);
+      ctx.stroke();
+
+      // Subtle golden sand drifts creeping gently over the court corners
+      const drifts = [
+        { cx: x + 40, cy: y + 18, rx: 140, ry: 48 },
+        { cx: x + w - 40, cy: y + 20, rx: 150, ry: 52 },
+        { cx: x + 28, cy: y + h - 8, rx: 165, ry: 54 },
+        { cx: x + w - 24, cy: y + h - 10, rx: 155, ry: 50 }
+      ];
+      for (const d of drifts) {
+        const dg = ctx.createRadialGradient(d.cx, d.cy, 8, d.cx, d.cy, d.rx);
+        dg.addColorStop(0, "rgba(232, 178, 108, 0.42)");
+        dg.addColorStop(1, "rgba(232, 178, 108, 0)");
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.ellipse(d.cx, d.cy, d.rx, d.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Recessed carved golden-brass inlay border around court
+      ctx.strokeStyle = "rgba(255, 216, 128, 0.38)";
+      ctx.lineWidth = 2;
+      this._roundRect(ctx, x, y, w, h, r);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(62, 34, 20, 0.65)";
+      ctx.lineWidth = 2;
+      this._roundRect(ctx, x - 12, y - 10, w + 24, h + 22, r + 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    _drawCentralStoneWalkway(ctx) {
+      const cx = CONFIG.ARENA.cx;
+      const topY = CONFIG.ARENA.top;
+      const botY = CONFIG.ARENA.bottom;
+      const topHalf = 48;
+      const botHalf = 92;
+
+      ctx.save();
+
+      // Outer curb shadow
+      ctx.fillStyle = "rgba(28, 14, 10, 0.38)";
+      ctx.beginPath();
+      ctx.moveTo(cx - topHalf - 10, topY);
+      ctx.lineTo(cx + topHalf + 10, topY);
+      ctx.lineTo(cx + botHalf + 14, botY);
+      ctx.lineTo(cx - botHalf - 14, botY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sunlit raised sandstone walkway curb frame
+      const curbGrad = ctx.createLinearGradient(cx - botHalf, 0, cx + botHalf, 0);
+      curbGrad.addColorStop(0, "#6d4026");
+      curbGrad.addColorStop(0.15, "#e2ad68");
+      curbGrad.addColorStop(0.5, "#c58749");
+      curbGrad.addColorStop(0.85, "#b3733b");
+      curbGrad.addColorStop(1, "#4e2b1a");
+      ctx.fillStyle = curbGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx - topHalf - 6, topY);
+      ctx.lineTo(cx + topHalf + 6, topY);
+      ctx.lineTo(cx + botHalf + 10, botY);
+      ctx.lineTo(cx - botHalf - 10, botY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Main perspective stone flagstone walkway body
+      const walkGrad = ctx.createLinearGradient(0, topY, 0, botY);
+      walkGrad.addColorStop(0, "#e5b371");
+      walkGrad.addColorStop(0.35, "#cc9152");
+      walkGrad.addColorStop(0.75, "#a96e3c");
+      walkGrad.addColorStop(1, "#87522b");
+      ctx.fillStyle = walkGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx - topHalf + 4, topY);
+      ctx.lineTo(cx + topHalf - 4, topY);
+      ctx.lineTo(cx + botHalf - 4, botY);
+      ctx.lineTo(cx - botHalf + 4, botY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Individual perspective stone slabs + carved mortar lines
+      const rows = 14;
+      for (let i = 0; i < rows; i++) {
+        // Non-linear t gives authentic gentle depth compression
+        const t0 = Math.pow(i / rows, 1.18);
+        const t1 = Math.pow((i + 1) / rows, 1.18);
+        const y0 = Utils.lerp(topY, botY, t0);
+        const y1 = Utils.lerp(topY, botY, t1);
+        const hw0 = Utils.lerp(topHalf - 5, botHalf - 5, t0);
+        const hw1 = Utils.lerp(topHalf - 5, botHalf - 5, t1);
+
+        // Alternating subtle stone tone per slab
+        ctx.fillStyle = i % 2 === 0 ? "rgba(255, 228, 172, 0.12)" : "rgba(62, 32, 18, 0.12)";
+        ctx.beginPath();
+        ctx.moveTo(cx - hw0, y0);
+        ctx.lineTo(cx + hw0, y0);
+        ctx.lineTo(cx + hw1, y1);
+        ctx.lineTo(cx - hw1, y1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Mortar joint & sunlit lip highlight
+        ctx.strokeStyle = "rgba(48, 24, 14, 0.44)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - hw0, y0);
+        ctx.lineTo(cx + hw0, y0);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255, 228, 170, 0.22)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - hw0, y0 + 1.5);
+        ctx.lineTo(cx + hw0, y0 + 1.5);
+        ctx.stroke();
+
+        // Staggered center slab seam
+        if (i % 2 === 0) {
+          ctx.strokeStyle = "rgba(48, 24, 14, 0.28)";
+          ctx.beginPath();
+          ctx.moveTo(cx, y0);
+          ctx.lineTo(cx, y1);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = "rgba(48, 24, 14, 0.24)";
+          ctx.beginPath();
+          ctx.moveTo(cx - hw0 * 0.48, y0);
+          ctx.lineTo(cx - hw1 * 0.48, y1);
+          ctx.moveTo(cx + hw0 * 0.48, y0);
+          ctx.lineTo(cx + hw1 * 0.48, y1);
+          ctx.stroke();
+        }
+
+        // Gently pulsing carved golden rune chevrons down the walkway center
+        const pulse = 0.24 + (Math.sin(this.time * 2.4 - i * 0.65) * 0.5 + 0.5) * 0.42;
+        if (i % 2 === 1) {
+          const ym = (y0 + y1) / 2;
+          const cw = Utils.lerp(12, 22, (t0 + t1) / 2);
+          ctx.strokeStyle = `rgba(255, 224, 128, ${pulse})`;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(cx - cw, ym - 4);
+          ctx.lineTo(cx, ym + 4);
+          ctx.lineTo(cx + cw, ym - 4);
+          ctx.stroke();
+        }
+      }
+
+      // Golden inlay runner strips along the walkway edges
+      ctx.strokeStyle = "rgba(255, 218, 122, 0.52)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - topHalf + 6, topY);
+      ctx.lineTo(cx - botHalf + 6, botY);
+      ctx.moveTo(cx + topHalf - 6, topY);
+      ctx.lineTo(cx + botHalf - 6, botY);
+      ctx.stroke();
+
+      // Subtle glowing center energy vein along the stone seam
+      const veinPulse = 0.18 + Math.sin(this.time * 2.0) * 0.08;
+      ctx.strokeStyle = `rgba(87, 240, 255, ${veinPulse})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, topY);
+      ctx.lineTo(cx, botY);
+      ctx.stroke();
+
+      // Foreground sandstone threshold stairs below the court
+      for (let s = 0; s < 3; s++) {
+        const sy = botY + 8 + s * 10;
+        const shw = botHalf + 8 + s * 14;
+        ctx.fillStyle = s === 0 ? "#8a5630" : s === 1 ? "#6c4023" : "#4f2d1a";
+        ctx.strokeStyle = "rgba(255, 212, 136, 0.2)";
+        ctx.lineWidth = 1;
+        ctx.fillRect(cx - shw, sy, shw * 2, 8);
+        ctx.strokeRect(cx - shw, sy, shw * 2, 8);
+      }
+
+      ctx.restore();
+    }
+
+    _drawSanctumMedallion(ctx) {
       ctx.save();
       ctx.translate(CONFIG.ARENA.cx, CONFIG.ARENA.cy + 4);
       ctx.scale(1, 0.54);
 
-      ctx.strokeStyle = "rgba(255, 218, 150, 0.22)";
+      // Outer sunken stone ring
+      ctx.fillStyle = "rgba(74, 42, 24, 0.42)";
+      ctx.beginPath();
+      ctx.arc(0, 0, 368, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255, 218, 146, 0.26)";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Inner mosaic dais directly on the walkway intersection
+      const dais = ctx.createRadialGradient(0, 0, 14, 0, 0, 132);
+      dais.addColorStop(0, "rgba(255, 224, 134, 0.34)");
+      dais.addColorStop(0.55, "rgba(182, 122, 62, 0.45)");
+      dais.addColorStop(1, "rgba(86, 48, 26, 0.15)");
+      ctx.fillStyle = dais;
+      ctx.beginPath();
+      ctx.arc(0, 0, 132, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Compass brass rings
+      ctx.strokeStyle = "rgba(255, 220, 136, 0.48)";
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(0, 0, 370, 0, Math.PI * 2);
+      ctx.arc(0, 0, 232, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.strokeStyle = "rgba(87, 240, 255, 0.14)";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = "rgba(87, 240, 255, 0.22)";
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(0, 0, 235, 0, Math.PI * 2);
+      ctx.arc(0, 0, 122, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.strokeStyle = "rgba(255, 218, 150, 0.12)";
-      ctx.lineWidth = 2;
+      // 8-point carved solar star mosaic
+      ctx.strokeStyle = "rgba(255, 224, 146, 0.28)";
+      ctx.lineWidth = 2.2;
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * 110, Math.sin(a) * 110);
-        ctx.lineTo(Math.cos(a) * 370, Math.sin(a) * 370);
+        ctx.moveTo(Math.cos(a) * 34, Math.sin(a) * 34);
+        ctx.lineTo(Math.cos(a) * 365, Math.sin(a) * 365);
         ctx.stroke();
       }
-      ctx.restore();
 
-      // Subtle arena perimeter stone border markers
+      // Slowly rotating golden rune seal at heart of the court
+      ctx.rotate(this.time * 0.16);
+      ctx.strokeStyle = "rgba(255, 218, 120, 0.42)";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const r = 74;
+        if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.stroke();
+
+      // Soft pulsing center core
+      const coreGlow = 0.26 + Math.sin(this.time * 2.5) * 0.12;
+      ctx.fillStyle = `rgba(255, 232, 152, ${coreGlow})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, 24, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    _drawCourtBraziersAndPillars(ctx) {
+      for (let i = 0; i < this.braziers.length; i++) {
+        const b = this.braziers[i];
+        const flicker = Math.sin(this.time * 9 + i * 2.3) * 0.14 + Math.cos(this.time * 13 + i) * 0.08;
+
+        ctx.save();
+        // Warm firelight pool on sandstone
+        const pool = ctx.createRadialGradient(b.x, b.y, 4, b.x, b.y, 78 + flicker * 14);
+        pool.addColorStop(0, "rgba(255, 198, 92, 0.34)");
+        pool.addColorStop(0.5, "rgba(235, 128, 42, 0.12)");
+        pool.addColorStop(1, "rgba(235, 128, 42, 0)");
+        ctx.fillStyle = pool;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 78 + flicker * 14, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sandstone plinth base
+        ctx.fillStyle = "#3f2419";
+        ctx.strokeStyle = "#d9a25e";
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(b.x - 13, b.y - 4, 26, 16);
+        ctx.strokeRect(b.x - 13, b.y - 4, 26, 16);
+
+        // Bronze fire bowl
+        ctx.fillStyle = "#5c3420";
+        ctx.beginPath();
+        ctx.moveTo(b.x - 14, b.y - 4);
+        ctx.lineTo(b.x + 14, b.y - 4);
+        ctx.lineTo(b.x + 10, b.y + 4);
+        ctx.lineTo(b.x - 10, b.y + 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Flickering golden flame
+        const fh = 15 + flicker * 8;
+        ctx.fillStyle = "#ff9d3b";
+        ctx.beginPath();
+        ctx.moveTo(b.x - 8, b.y - 4);
+        ctx.quadraticCurveTo(b.x, b.y - 4 - fh * 1.4, b.x + 8, b.y - 4);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = "#fff1b0";
+        ctx.beginPath();
+        ctx.moveTo(b.x - 4, b.y - 4);
+        ctx.quadraticCurveTo(b.x, b.y - 4 - fh * 0.9, b.x + 4, b.y - 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    _drawForegroundAtmosphere(ctx) {
+      // Translucent wind-blown desert sand veils
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 206, 130, 0.16)";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(
-        CONFIG.ARENA.left,
-        CONFIG.ARENA.top,
-        CONFIG.ARENA.right - CONFIG.ARENA.left,
-        CONFIG.ARENA.bottom - CONFIG.ARENA.top
-      );
+      for (const s of this.sandStreaks) {
+        const g = ctx.createLinearGradient(s.x - s.len, s.y, s.x, s.y);
+        g.addColorStop(0, "rgba(255, 214, 146, 0)");
+        g.addColorStop(0.5, `rgba(255, 214, 146, ${s.alpha})`);
+        g.addColorStop(1, "rgba(255, 214, 146, 0)");
+        ctx.strokeStyle = g;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(s.x - s.len, s.y);
+        ctx.quadraticCurveTo(s.x - s.len * 0.5, s.y - 8, s.x, s.y);
+        ctx.stroke();
+      }
       ctx.restore();
 
       // Drifting golden dust motes
       ctx.save();
       for (const m of this.dustMotes) {
-        ctx.fillStyle = `rgba(255, 224, 160, ${m.alpha})`;
+        ctx.fillStyle = m.gold
+          ? `rgba(255, 224, 148, ${m.alpha})`
+          : `rgba(87, 240, 255, ${m.alpha * 0.55})`;
         ctx.beginPath();
         ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
 
-      // Soft warm vignette framing
+      // Soft warm-obsidian vignette framing
       const vig = ctx.createRadialGradient(
         CONFIG.WIDTH / 2,
         CONFIG.HEIGHT / 2,
-        360,
+        355,
         CONFIG.WIDTH / 2,
         CONFIG.HEIGHT / 2,
-        790
+        800
       );
       vig.addColorStop(0, "rgba(0, 0, 0, 0)");
-      vig.addColorStop(1, "rgba(18, 8, 12, 0.56)");
+      vig.addColorStop(1, "rgba(18, 8, 12, 0.58)");
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+    }
+
+    _roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
     }
 
     _drawPyramid(ctx, cx, baseY, width, height) {
@@ -2263,6 +2848,22 @@
       this.hitStopTimer = 0;
       this.screenFlash = 0;
 
+      // Dynamic Voltage, Twin Motor & Alert Timer Telemetry State
+      this.voltageKv = 0;
+      this.voltageHistory = new Array(22).fill(0);
+      this.waveSampleTimer = 0;
+      this.motors = {
+        leftLoad: 0,
+        rightLoad: 0,
+        leftHeat: 0,
+        rightHeat: 0,
+        prevAngle: -Math.PI / 2
+      };
+      this.alertDuration = 12;
+      this.alertTimer = 12;
+      this.alertPaused = false;
+      this.alertFlashTimer = 0;
+
       this.lastTime = 0;
       this.accumulator = 0;
       this.dpr = 1;
@@ -2302,6 +2903,30 @@
         overloadHint: document.getElementById("overloadHint"),
         dashFill: document.getElementById("dashFill"),
         touchControls: document.getElementById("touchControls"),
+
+        voltagePanel: document.getElementById("voltagePanel"),
+        voltageState: document.getElementById("voltageState"),
+        voltageVal: document.getElementById("voltageVal"),
+        voltageWaveLine: document.getElementById("voltageWaveLine"),
+        voltageFill: document.getElementById("voltageFill"),
+
+        motorsPanel: document.getElementById("motorsPanel"),
+        motorSyncBadge: document.getElementById("motorSyncBadge"),
+        motorLeftFill: document.getElementById("motorLeftFill"),
+        motorLeftVal: document.getElementById("motorLeftVal"),
+        motorLeftState: document.getElementById("motorLeftState"),
+        motorRightFill: document.getElementById("motorRightFill"),
+        motorRightVal: document.getElementById("motorRightVal"),
+        motorRightState: document.getElementById("motorRightState"),
+
+        alertPanel: document.getElementById("alertPanel"),
+        alertStatus: document.getElementById("alertStatus"),
+        alertTimeVal: document.getElementById("alertTimeVal"),
+        alertDecBtn: document.getElementById("alertDecBtn"),
+        alertIncBtn: document.getElementById("alertIncBtn"),
+        alertToggleBtn: document.getElementById("alertToggleBtn"),
+        alertTriggerBtn: document.getElementById("alertTriggerBtn"),
+        alertFill: document.getElementById("alertFill"),
 
         menuOverlay: document.getElementById("menuOverlay"),
         menuMainView: document.getElementById("menuMainView"),
@@ -2539,6 +3164,40 @@
       this.dom.pauseBtn.addEventListener("click", () => {
         this.togglePause();
         this.dom.pauseBtn.blur();
+      });
+
+      // Alert Timer Controls (-5s / +5s / HOLD-RUN / manual trigger !)
+      this.dom.alertDecBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.alertDuration = Math.max(5, this.alertDuration - 5);
+        this.alertTimer = Math.min(this.alertTimer, this.alertDuration);
+        this._syncHUD();
+        this.dom.alertDecBtn.blur();
+      });
+
+      this.dom.alertIncBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.alertDuration = Math.min(30, this.alertDuration + 5);
+        this._syncHUD();
+        this.dom.alertIncBtn.blur();
+      });
+
+      this.dom.alertToggleBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this.audio.playMenuClick();
+        this.alertPaused = !this.alertPaused;
+        this.dom.alertToggleBtn.textContent = this.alertPaused ? "RUN" : "HOLD";
+        this._syncHUD();
+        this.dom.alertToggleBtn.blur();
+      });
+
+      this.dom.alertTriggerBtn.addEventListener("click", () => {
+        this.audio.unlock();
+        this._triggerAlertEvent();
+        this._syncHUD();
+        this.dom.alertTriggerBtn.blur();
       });
 
       this.dom.resumeBtn.addEventListener("click", () => this.togglePause());
@@ -3081,17 +3740,17 @@
         }
       }
 
-      // Desert storm lightning hazards
-      if (this.sector.stormRate > 0) {
-        this.stormTimer -= dt;
-        if (this.stormTimer <= 0) {
-          this.stormTimer = this.sector.stormRate * this.difficulty.stormMult * Utils.rand(0.85, 1.18);
-          const hx = Utils.clamp(this.player.x + Utils.rand(-150, 150), CONFIG.ARENA.left + 60, CONFIG.ARENA.right - 60);
-          const hy = Utils.clamp(this.player.y + Utils.rand(-110, 110), CONFIG.ARENA.top + 60, CONFIG.ARENA.bottom - 60);
-          this.hazards.push(new StormHazard(hx, hy));
-          this.audio.playWarning();
+      // Desert storm / Alert Timer countdown cycle
+      if (this.alertFlashTimer > 0) this.alertFlashTimer -= dt;
+      if (!this.alertPaused) {
+        this.alertTimer -= dt;
+        if (this.alertTimer <= 0) {
+          this._triggerAlertEvent();
         }
       }
+
+      // Live Voltage & Twin Motor telemetry update
+      this._updateTelemetry(dt, shouldFire);
 
       // Update hazards
       for (let i = this.hazards.length - 1; i >= 0; i--) {
@@ -3292,6 +3951,157 @@
       // Dash cooldown gauge
       const dashReady = Utils.clamp(1 - this.player.dashCooldown / CONFIG.PLAYER.dashCooldown, 0, 1);
       this.dom.dashFill.style.width = `${Math.round(dashReady * 100)}%`;
+
+      // Dynamic Voltage HUD
+      const vRatio = Utils.clamp(this.voltageKv / 120, 0, 1);
+      this.dom.voltageVal.textContent = this.voltageKv.toFixed(1);
+      this.dom.voltageFill.style.width = `${Math.round(vRatio * 100)}%`;
+
+      let vState = "NOMINAL";
+      const isVoltCrit = this.player.hull <= 1 || this.alertFlashTimer > 0.25;
+      const isOverload = this.overloadActiveTimer > 0 || this.voltageKv >= 96;
+      const isSurge = this.voltageKv >= 55 || this.links.length >= 2;
+      if (this.voltageKv < 10) vState = "DORMANT";
+      else if (isOverload) vState = "OVERLOAD";
+      else if (isVoltCrit) vState = "CRITICAL";
+      else if (isSurge) vState = "SURGE";
+
+      this.dom.voltageState.textContent = vState;
+      this.dom.voltagePanel.classList.toggle("overload", isOverload);
+      this.dom.voltagePanel.classList.toggle("surge", !isOverload && !isVoltCrit && isSurge);
+      this.dom.voltagePanel.classList.toggle("critical", !isOverload && isVoltCrit);
+
+      // Update live oscilloscope waveform SVG polyline
+      const w = 88;
+      const h = 22;
+      const pts = this.voltageHistory.map((val, idx) => {
+        const px = (idx / (this.voltageHistory.length - 1)) * w;
+        const norm = Utils.clamp(val / 120, 0, 1);
+        const py = h - 3 - norm * (h - 6);
+        return `${px.toFixed(1)},${py.toFixed(1)}`;
+      }).join(" ");
+      this.dom.voltageWaveLine.setAttribute("points", pts);
+      this.dom.voltageWaveLine.setAttribute(
+        "stroke",
+        isOverload ? "#ffe38f" : isVoltCrit ? "#ff6b6b" : "#57f0ff"
+      );
+
+      // Twin Motor Status
+      const lPct = Math.round(this.motors.leftLoad * 100);
+      const rPct = Math.round(this.motors.rightLoad * 100);
+      const boosting = this.player.dashTimer > 0;
+      const lWarm = this.motors.leftHeat > 0.68;
+      const rWarm = this.motors.rightHeat > 0.68;
+
+      this.dom.motorLeftFill.style.width = `${lPct}%`;
+      this.dom.motorRightFill.style.width = `${rPct}%`;
+      this.dom.motorLeftVal.textContent = `${lPct}%`;
+      this.dom.motorRightVal.textContent = `${rPct}%`;
+
+      this.dom.motorLeftFill.classList.toggle("boost", boosting);
+      this.dom.motorRightFill.classList.toggle("boost", boosting);
+      this.dom.motorLeftFill.classList.toggle("warm", !boosting && lWarm);
+      this.dom.motorRightFill.classList.toggle("warm", !boosting && rWarm);
+
+      const lState = boosting ? "BOOST" : lWarm ? "WARM" : lPct > 28 ? "THRUST" : "IDLE";
+      const rState = boosting ? "BOOST" : rWarm ? "WARM" : rPct > 28 ? "THRUST" : "IDLE";
+      this.dom.motorLeftState.textContent = lState;
+      this.dom.motorRightState.textContent = rState;
+      this.dom.motorLeftState.className = "motor-state" + (boosting ? " boost" : lWarm ? " warm" : lPct > 28 ? " active" : "");
+      this.dom.motorRightState.className = "motor-state" + (boosting ? " boost" : rWarm ? " warm" : rPct > 28 ? " active" : "");
+
+      const diff = Math.abs(lPct - rPct);
+      if (boosting) {
+        this.dom.motorSyncBadge.textContent = "BOOST";
+        this.dom.motorSyncBadge.className = "motor-sync boost";
+      } else if (diff >= 12) {
+        this.dom.motorSyncBadge.textContent = "DIFF";
+        this.dom.motorSyncBadge.className = "motor-sync diff";
+      } else {
+        this.dom.motorSyncBadge.textContent = "SYNC";
+        this.dom.motorSyncBadge.className = "motor-sync";
+      }
+
+      // Alert Timer Control
+      const secsLeft = Math.max(0, Math.ceil(this.alertTimer));
+      const mm = String(Math.floor(secsLeft / 60)).padStart(2, "0");
+      const ss = String(secsLeft % 60).padStart(2, "0");
+      this.dom.alertTimeVal.textContent = `${mm}:${ss}`;
+      const aRatio = Utils.clamp(this.alertTimer / Math.max(1, this.alertDuration), 0, 1);
+      this.dom.alertFill.style.width = `${Math.round(aRatio * 100)}%`;
+
+      const alertCrit = this.alertFlashTimer > 0 || (!this.alertPaused && this.alertTimer <= 2.2);
+      const alertWarn = !alertCrit && !this.alertPaused && this.alertTimer <= 5.0;
+      this.dom.alertPanel.classList.toggle("paused", this.alertPaused);
+      this.dom.alertPanel.classList.toggle("warning", alertWarn);
+      this.dom.alertPanel.classList.toggle("critical", alertCrit);
+      this.dom.alertStatus.textContent = this.alertPaused
+        ? "HOLD"
+        : this.alertFlashTimer > 0
+          ? "SURGE!"
+          : alertCrit
+            ? "IMMINENT"
+            : alertWarn
+              ? "ALERT"
+              : "LIVE";
+      this.dom.alertToggleBtn.textContent = this.alertPaused ? "RUN" : "HOLD";
+    }
+
+    _updateTelemetry(dt, isFiring) {
+      // Dynamic voltage derived from obelisk charges, active links, firing draw & overload
+      let chargeSum = 0;
+      for (const ob of this.obelisks) chargeSum += ob.charge;
+      const avgCharge = this.obelisks.length ? chargeSum / this.obelisks.length : 0;
+      const baseKv = avgCharge * 0.42 + this.links.length * 11.5;
+      const fireDraw = isFiring ? 6.5 : 0;
+      const overloadBoost = this.overloadActiveTimer > 0 ? 48 : 0;
+      const stormSpike = this.alertFlashTimer > 0 ? 18 : 0;
+      const ripple = (this.links.length > 0 || isFiring) ? Math.sin(performance.now() * 0.028) * 3.8 + Utils.rand(-2.2, 2.2) : Math.sin(performance.now() * 0.01) * 0.8;
+      const targetKv = Utils.clamp(baseKv + fireDraw + overloadBoost + stormSpike + ripple, 0, 125);
+      this.voltageKv = Utils.lerp(this.voltageKv, targetKv, Math.min(1, dt * 10));
+
+      this.waveSampleTimer -= dt;
+      if (this.waveSampleTimer <= 0) {
+        this.waveSampleTimer = 0.055;
+        this.voltageHistory.shift();
+        this.voltageHistory.push(this.voltageKv);
+      }
+
+      // Twin Motor differential load & thermal simulation from player skimmer physics
+      const speedNorm = Utils.clamp(Math.hypot(this.player.vx, this.player.vy) / CONFIG.PLAYER.maxSpeed, 0, 1);
+      let dAngle = this.player.angle - this.motors.prevAngle;
+      while (dAngle > Math.PI) dAngle -= Math.PI * 2;
+      while (dAngle < -Math.PI) dAngle += Math.PI * 2;
+      this.motors.prevAngle = this.player.angle;
+      const turnTorque = Utils.clamp((dAngle / Math.max(dt, 0.016)) * 0.08, -0.35, 0.35);
+
+      const fireLoad = isFiring ? 0.14 : 0;
+      let targetL = this.player.dashTimer > 0 ? 1.0 : Utils.clamp(0.1 + speedNorm * 0.72 + fireLoad + Math.max(0, turnTorque), 0.08, 1);
+      let targetR = this.player.dashTimer > 0 ? 1.0 : Utils.clamp(0.1 + speedNorm * 0.72 + fireLoad + Math.max(0, -turnTorque), 0.08, 1);
+
+      this.motors.leftLoad = Utils.lerp(this.motors.leftLoad, targetL, Math.min(1, dt * 12));
+      this.motors.rightLoad = Utils.lerp(this.motors.rightLoad, targetR, Math.min(1, dt * 12));
+
+      const heatRateL = this.motors.leftLoad > 0.78 ? 0.32 : -0.22;
+      const heatRateR = this.motors.rightLoad > 0.78 ? 0.32 : -0.22;
+      this.motors.leftHeat = Utils.clamp(this.motors.leftHeat + heatRateL * dt, 0, 1);
+      this.motors.rightHeat = Utils.clamp(this.motors.rightHeat + heatRateR * dt, 0, 1);
+    }
+
+    _triggerAlertEvent() {
+      this.alertTimer = this.alertDuration;
+      this.alertFlashTimer = 1.4;
+      this.audio.playWarning();
+      this.shakeMag = Math.max(this.shakeMag, 4);
+
+      if (this.state !== "PLAYING") return;
+
+      // Spawn a telegraphed storm strike hazard (and in early sectors a voltage surge pulse)
+      const hx = Utils.clamp(this.player.x + Utils.rand(-150, 150), CONFIG.ARENA.left + 60, CONFIG.ARENA.right - 60);
+      const hy = Utils.clamp(this.player.y + Utils.rand(-110, 110), CONFIG.ARENA.top + 60, CONFIG.ARENA.bottom - 60);
+      this.hazards.push(new StormHazard(hx, hy));
+      this._addOverloadCharge(10);
+      this.particles.spawnText(CONFIG.ARENA.cx, CONFIG.ARENA.top + 48, "STORM SURGE ALERT!", "#ffbe6b", 18, 1.15);
     }
 
     _render() {
