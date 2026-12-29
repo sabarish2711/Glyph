@@ -421,6 +421,12 @@
       this._tone(110, 36, 0.36, "triangle", 0.18);
     }
 
+    playStabilityLock() {
+      this._tone(523.25, 523.25, 0.18, "sine", 0.11, 0);
+      this._tone(659.25, 659.25, 0.2, "sine", 0.11, 0.07);
+      this._tone(783.99, 1046.5, 0.32, "triangle", 0.12, 0.14);
+    }
+
     playSectorClear() {
       const notes = [392, 493.88, 587.33, 783.99];
       notes.forEach((n, idx) => {
@@ -3024,7 +3030,7 @@
       }
     }
 
-    draw() {
+    draw(targetKv = null, inTarget = false, stabilized = false) {
       const ctx = this.ctx;
       if (!ctx) return;
       const w = this.canvas.width;
@@ -3037,9 +3043,9 @@
       // Subtle optimal Resonance Zone highlight (45% - 65%)
       const z0 = Utils.lerp(this.leftX, this.rightX, 0.45);
       const z1 = Utils.lerp(this.leftX, this.rightX, 0.65);
-      ctx.fillStyle = "rgba(87, 240, 255, 0.11)";
+      ctx.fillStyle = "rgba(87, 240, 255, 0.09)";
       ctx.fillRect(z0, 4, z1 - z0, h - 8);
-      ctx.strokeStyle = "rgba(87, 240, 255, 0.28)";
+      ctx.strokeStyle = "rgba(87, 240, 255, 0.24)";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -3047,6 +3053,36 @@
       ctx.moveTo(z1, 5); ctx.lineTo(z1, h - 5);
       ctx.stroke();
       ctx.setLineDash([]);
+
+      // Target Voltage Marker Bracket on the resistor track
+      if (targetKv !== null && this.vInKv > 2) {
+        const targetAlpha = Utils.clamp(targetKv / this.vInKv, 0.05, 0.95);
+        const tx = Utils.lerp(this.leftX, this.rightX, targetAlpha);
+        const tolWidth = Utils.clamp((2.0 / this.vInKv) * (this.rightX - this.leftX), 6, 28);
+        ctx.save();
+        ctx.fillStyle = stabilized
+          ? "rgba(73, 245, 124, 0.28)"
+          : inTarget
+            ? "rgba(73, 245, 124, 0.2)"
+            : "rgba(255, 212, 59, 0.16)";
+        ctx.fillRect(tx - tolWidth, 3, tolWidth * 2, h - 6);
+
+        ctx.strokeStyle = (inTarget || stabilized) ? "#49f57c" : "#ffd43b";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(tx, 3);
+        ctx.lineTo(tx, h - 3);
+        ctx.stroke();
+
+        ctx.fillStyle = (inTarget || stabilized) ? "#8affaa" : "#ffe27a";
+        ctx.beginPath();
+        ctx.moveTo(tx - 4, 2);
+        ctx.lineTo(tx + 4, 2);
+        ctx.lineTo(tx, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
 
       // Draw zig-zag wound resistor coil:
       // Left side (GND -> Wiper) = R2 in glowing cyan
@@ -3507,6 +3543,14 @@
       this.alertPaused = false;
       this.alertFlashTimer = 0;
 
+      // Precise Target Voltage & 3.0s Stability State
+      this.targetVoltageKv = 24.0;
+      this.targetToleranceKv = 2.0;
+      this.stabilityTimer = 0;
+      this.stabilityRequired = 3.0;
+      this.stabilityLockFlash = 0;
+      this.stabilityLocksCount = 0;
+
       this.lastTime = 0;
       this.accumulator = 0;
       this.dpr = 1;
@@ -3593,6 +3637,14 @@
         potVoutVal: document.getElementById("potVoutVal"),
         potCurrVal: document.getElementById("potCurrVal"),
         potPctVal: document.getElementById("potPctVal"),
+
+        potStabilityRow: document.getElementById("potStabilityRow"),
+        targetVoltVal: document.getElementById("targetVoltVal"),
+        stabStateText: document.getElementById("stabStateText"),
+        stabilityTimerVal: document.getElementById("stabilityTimerVal"),
+        stabilityFill: document.getElementById("stabilityFill"),
+        stabYellowLed: document.getElementById("stabYellowLed"),
+        stabGreenLed: document.getElementById("stabGreenLed"),
 
         menuOverlay: document.getElementById("menuOverlay"),
         menuMainView: document.getElementById("menuMainView"),
@@ -3978,6 +4030,10 @@
       this.totalKills = 0;
       this.totalOverloads = 0;
       this.overloadCharge = 50;
+      this.stabilityTimer = 0;
+      this.stabilityLockFlash = 0;
+      this.stabilityLocksCount = 0;
+      this.targetVoltageKv = 24.0;
       this.player.reset();
       this.player.maxHull = this.difficulty.maxHull;
       this.player.hull = this.difficulty.maxHull;
@@ -4492,6 +4548,7 @@
       // Live Voltage & Twin Motor telemetry update
       this._updateTelemetry(dt, shouldFire && !this.potentiometer.dragging);
       this.potentiometer.update(dt, this.voltageKv);
+      this._updateStability(dt);
 
       // Update hazards
       for (let i = this.hazards.length - 1; i >= 0; i--) {
@@ -4822,7 +4879,35 @@
       this.dom.potModeChip.className = "pot-mode-chip" + (pot.mode === "optimal" ? " optimal" : pot.mode === "overdrive" ? " overdrive" : "");
       this.dom.potPanel.classList.toggle("optimal", pot.mode === "optimal");
       this.dom.potPanel.classList.toggle("overdrive", pot.mode === "overdrive");
-      pot.draw();
+
+      // Precise Target Voltage & 3.0s Stability Indicator Lights (Green / Yellow)
+      const inTarget = Math.abs(pot.vOutKv - this.targetVoltageKv) <= this.targetToleranceKv;
+      const stabilized = this.stabilityLockFlash > 0;
+      const stabPct = stabilized ? 100 : Utils.clamp((this.stabilityTimer / this.stabilityRequired) * 100, 0, 100);
+
+      this.dom.targetVoltVal.textContent = `${this.targetVoltageKv.toFixed(1)} kV`;
+      this.dom.stabilityTimerVal.textContent = stabilized
+        ? "3.0 / 3.0s"
+        : `${this.stabilityTimer.toFixed(1)} / ${this.stabilityRequired.toFixed(1)}s`;
+      this.dom.stabilityFill.style.width = `${Math.round(stabPct)}%`;
+
+      // Green & Yellow Light states:
+      // - Stabilized (3.0s completed): Green SOLID ON, Yellow OFF
+      // - Holding inside ±2.0 kV (< 3.0s): Green PULSING + Yellow ON (stabilizing)
+      // - Outside target: Yellow SOLID ON, Green OFF
+      this.dom.stabGreenLed.classList.toggle("active", stabilized || inTarget);
+      this.dom.stabGreenLed.classList.toggle("pulse", !stabilized && inTarget);
+      this.dom.stabYellowLed.classList.toggle("active", !stabilized);
+
+      this.dom.stabStateText.textContent = stabilized
+        ? "STABILIZED!"
+        : inTarget
+          ? "HOLDING..."
+          : "TUNING";
+      this.dom.potPanel.classList.toggle("in-target", !stabilized && inTarget);
+      this.dom.potPanel.classList.toggle("stabilized", stabilized);
+
+      pot.draw(this.targetVoltageKv, inTarget, stabilized);
 
       // Immediately refresh twin motor supplied V/I when wiper moves (even while paused)
       if (this.twinMotors && this.state === "PAUSED") {
@@ -4881,6 +4966,49 @@
         this.motors.rightLoad,
         this.player.dashTimer > 0
       );
+    }
+
+    _pickNextTargetVoltage() {
+      // Pick an achievable target inside 35%-75% of current bus Vin so it's always reachable
+      const vIn = Math.max(36, this.voltageKv);
+      const minV = Math.max(16, vIn * 0.35);
+      const maxV = Math.min(48, vIn * 0.78);
+      let next = Math.round(Utils.rand(minV, maxV) * 2) / 2;
+      if (Math.abs(next - this.targetVoltageKv) < 3.5) {
+        next = Math.round(((minV + maxV) * 0.5) * 2) / 2;
+      }
+      this.targetVoltageKv = Utils.clamp(next, 16.0, 48.0);
+    }
+
+    _updateStability(dt) {
+      if (this.stabilityLockFlash > 0) {
+        this.stabilityLockFlash -= dt;
+        if (this.stabilityLockFlash <= 0) {
+          this.stabilityLockFlash = 0;
+          this.stabilityTimer = 0;
+          this._pickNextTargetVoltage();
+        }
+        return;
+      }
+
+      const err = Math.abs(this.potentiometer.vOutKv - this.targetVoltageKv);
+      if (err <= this.targetToleranceKv) {
+        this.stabilityTimer = Math.min(this.stabilityRequired, this.stabilityTimer + dt);
+        if (this.stabilityTimer >= this.stabilityRequired) {
+          // 3.0 seconds of precise target voltage stability achieved!
+          this.stabilityLocksCount++;
+          this.stabilityLockFlash = 1.25;
+          this.audio.playStabilityLock();
+          this._addScore(250, this.player.x, this.player.y - 38, true, "STABLE +");
+          this._addOverloadCharge(25);
+          this._bumpCombo(1);
+          this.particles.spawnRing(this.player.x, this.player.y, 14, 96, "#49f57c", 4, 0.45);
+          this.particles.spawnText(CONFIG.ARENA.cx, CONFIG.ARENA.cy - 68, "VOLTAGE STABILIZED! (3.0s)", "#7dff9e", 21, 1.2);
+        }
+      } else {
+        // Gentle decay if wiper drifts outside ±2.0 kV tolerance
+        this.stabilityTimer = Math.max(0, this.stabilityTimer - dt * 1.35);
+      }
     }
 
     _triggerAlertEvent() {

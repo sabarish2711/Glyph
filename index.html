@@ -157,7 +157,27 @@
                 <div class="pot-metric"><span class="pm-k">I</span><span class="pm-v" id="potCurrVal">0.00 A</span>
                 </div>
                 <div class="pot-metric"><span class="pm-k">TAP</span><span class="pm-v pm-cyan"
-                    id="potPctVal">50%</span></div>
+                    id="potPctVal">55%</span></div>
+              </div>
+              <!-- Precise Target Voltage & 3.0s Stability Light Bar -->
+              <div class="pot-stability-row" id="potStabilityRow" aria-label="Target Voltage Stability">
+                <div class="stab-target">
+                  <span class="stab-lbl">TARGET</span>
+                  <strong class="stab-kv" id="targetVoltVal">24.0 kV</strong>
+                </div>
+                <div class="stab-bar-wrap">
+                  <div class="stab-bar-top">
+                    <span class="stab-state-text" id="stabStateText">TUNING</span>
+                    <span class="stab-timer" id="stabilityTimerVal">0.0 / 3.0s</span>
+                  </div>
+                  <div class="stab-track">
+                    <div class="stab-fill" id="stabilityFill"></div>
+                  </div>
+                </div>
+                <div class="stab-leds" aria-label="Stability Indicator Lights">
+                  <span class="stab-led led-yellow active" id="stabYellowLed" title="Yellow Light: Adjusting / Stabilizing"></span>
+                  <span class="stab-led led-green" id="stabGreenLed" title="Green Light: Precise Target Locked (3.0s)"></span>
+                </div>
               </div>
             </div>
 

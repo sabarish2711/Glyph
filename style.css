@@ -587,6 +587,147 @@ body {
 .pm-cyan { color: var(--volt-cyan); }
 .pm-gold { color: #ffe699; }
 
+/* Target Voltage & 3.0s Stability Indicator Row */
+.pot-stability-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(10, 8, 14, 0.72);
+  border: 1px solid rgba(224, 169, 87, 0.22);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.hud-pot-panel.in-target .pot-stability-row {
+  border-color: rgba(114, 248, 148, 0.55);
+}
+
+.hud-pot-panel.stabilized {
+  border-color: #5cff8d;
+  box-shadow: 0 0 24px rgba(92, 255, 141, 0.36);
+}
+
+.hud-pot-panel.stabilized .pot-stability-row {
+  border-color: #5cff8d;
+  box-shadow: inset 0 0 12px rgba(92, 255, 141, 0.2);
+}
+
+.stab-target {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+  min-width: 58px;
+}
+
+.stab-lbl {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
+.stab-kv {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffe58f;
+}
+
+.stab-bar-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stab-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+}
+
+.stab-state-text {
+  color: #ffd659;
+  font-weight: 700;
+}
+
+.hud-pot-panel.in-target .stab-state-text,
+.hud-pot-panel.stabilized .stab-state-text {
+  color: #7dff9e;
+}
+
+.stab-timer {
+  color: var(--text-main);
+}
+
+.stab-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.stab-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ffd84d, #5cff8d);
+  transition: width 70ms linear;
+}
+
+/* Dual Green & Yellow Indicator Lights */
+.stab-leds {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgba(18, 14, 20, 0.92);
+  border: 1px solid rgba(224, 169, 87, 0.25);
+}
+
+.stab-led {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition: background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.stab-led.led-yellow {
+  background: rgba(110, 86, 22, 0.45);
+}
+
+.stab-led.led-yellow.active {
+  background: radial-gradient(circle at 35% 35%, #fff8c2, #ffd43b 65%, #c78b00 100%);
+  border-color: #fff3b0;
+  box-shadow: 0 0 10px rgba(255, 212, 59, 0.95), 0 0 20px rgba(255, 190, 20, 0.55);
+}
+
+.stab-led.led-green {
+  background: rgba(20, 84, 42, 0.45);
+}
+
+.stab-led.led-green.active {
+  background: radial-gradient(circle at 35% 35%, #dcffe6, #49f57c 65%, #16a844 100%);
+  border-color: #d6ffe2;
+  box-shadow: 0 0 11px rgba(73, 245, 124, 0.95), 0 0 22px rgba(42, 220, 96, 0.6);
+}
+
+.stab-led.led-green.pulse {
+  animation: ledPulse 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes ledPulse {
+  from { transform: scale(0.94); filter: brightness(0.9); }
+  to { transform: scale(1.12); filter: brightness(1.25); }
+}
+
 @media (max-width: 780px) {
   .hud-pot-panel { display: none; }
 }
