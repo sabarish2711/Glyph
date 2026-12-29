@@ -776,12 +776,12 @@
     }
 
     spawnSpark(x, y, vx, vy, color, size = 3, life = 0.35, gravity = 0) {
-      if (this.particles.length > 420) return;
+      if (this.particles.length > 320) return;
       this.particles.push({ x, y, vx, vy, color, size, life, maxLife: life, gravity, kind: "spark" });
     }
 
     spawnDust(x, y, vx, vy, color = "rgba(232, 184, 114, 0.5)", size = 8, life = 0.45) {
-      if (this.particles.length > 420) return;
+      if (this.particles.length > 320) return;
       this.particles.push({ x, y, vx, vy, color, size, life, maxLife: life, gravity: -12, kind: "dust" });
     }
 
@@ -855,37 +855,56 @@
     }
 
     draw(ctx) {
-      // Shockwave rings
+      // Shockwave rings (single save/restore batch for 60 FPS)
+      ctx.save();
       for (const r of this.rings) {
         const alpha = Utils.clamp(r.life / r.maxLife, 0, 1);
-        ctx.save();
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = r.color;
         ctx.lineWidth = r.lineWidth * alpha;
         ctx.beginPath();
         ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.restore();
       }
+      ctx.restore();
 
-      // Particles
+      // Dust plumes (normal blend)
+      ctx.save();
       for (const p of this.particles) {
+        if (p.kind === "spark") continue;
         const alpha = Utils.clamp(p.life / p.maxLife, 0, 1);
-        ctx.save();
         ctx.globalAlpha = alpha;
-        if (p.kind === "spark") {
-          ctx.fillStyle = p.color;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size * (0.45 + alpha * 0.55), 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.fillStyle = p.color;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
       }
+      ctx.restore();
+
+      // Glowing electrical sparks (additive blend, velocity-aligned streaks)
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+      for (const p of this.particles) {
+        if (p.kind !== "spark") continue;
+        const alpha = Utils.clamp(p.life / p.maxLife, 0, 1);
+        const radius = p.size * (0.45 + alpha * 0.55);
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = radius * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - p.vx * 0.032, p.y - p.vy * 0.032);
+        ctx.stroke();
+
+        // White-hot electrical core tip
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.9, radius * 0.55), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
 
       // Floating text popups
       ctx.save();
