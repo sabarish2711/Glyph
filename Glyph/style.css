@@ -248,6 +248,19 @@ body {
   pointer-events: auto;
 }
 
+.hud-vol-slider {
+  width: clamp(54px, 5.5vw, 76px);
+  height: 6px;
+  accent-color: #f3be68;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+@media (max-width: 720px) {
+  .hud-vol-slider { display: none; }
+}
+
 .icon-btn {
   width: clamp(32px, 3vw, 38px);
   height: clamp(32px, 3vw, 38px);

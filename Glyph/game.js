@@ -65,6 +65,7 @@
     },
     STORAGE_KEY_HIGH: "obelisk_voltage_high_score_v1",
     STORAGE_KEY_MUTE: "obelisk_voltage_muted_v1",
+    STORAGE_KEY_VOLUME: "obelisk_voltage_volume_v1",
     STORAGE_KEY_DIFF: "obelisk_voltage_diff_v1",
     STORAGE_KEY_FX: "obelisk_voltage_fx_v1",
     STORAGE_KEY_PROGRESS: "obelisk_voltage_progress_v1"
@@ -165,6 +166,21 @@
         // Ignore
       }
     },
+    getVolume() {
+      try {
+        const v = parseFloat(localStorage.getItem(CONFIG.STORAGE_KEY_VOLUME));
+        return Number.isFinite(v) ? Utils.clamp(v, 0, 1) : 0.42;
+      } catch {
+        return 0.42;
+      }
+    },
+    setVolume(vol) {
+      try {
+        localStorage.setItem(CONFIG.STORAGE_KEY_VOLUME, String(Utils.clamp(vol, 0, 1)));
+      } catch {
+        // Ignore
+      }
+    },
     getDifficulty() {
       try {
         const d = localStorage.getItem(CONFIG.STORAGE_KEY_DIFF);
@@ -243,6 +259,7 @@
       this.master = null;
       this.windGain = null;
       this.muted = Storage.getMuted();
+      this.volume = Storage.getVolume();
       this.noiseBuffer = null;
       this.lastChargeTone = 0;
       this.lastArcSizzle = 0;
@@ -259,7 +276,7 @@
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.42;
+      this.master.gain.value = this.muted ? 0 : this.volume;
       this.master.connect(this.ctx.destination);
 
       // Build reusable white noise buffer
@@ -315,7 +332,19 @@
       this.muted = muted;
       Storage.setMuted(muted);
       if (this.master && this.ctx) {
-        this.master.gain.setTargetAtTime(muted ? 0 : 0.42, this.ctx.currentTime, 0.04);
+        this.master.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.04);
+      }
+    }
+
+    setVolume(vol) {
+      this.volume = Utils.clamp(vol, 0, 1);
+      Storage.setVolume(this.volume);
+      if (this.volume > 0 && this.muted) {
+        this.muted = false;
+        Storage.setMuted(false);
+      }
+      if (this.master && this.ctx) {
+        this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.04);
       }
     }
 
@@ -453,6 +482,19 @@
 
     playWarning() {
       this._tone(740, 520, 0.14, "sine", 0.065);
+    }
+
+    playWindGust() {
+      // Sweeping howling desert wind fantasy sound effect
+      this._noiseBurst(1.6, 420, 1.8, 0.18, "bandpass");
+      this._tone(185, 310, 0.9, "sine", 0.04, 0.05);
+      this._tone(280, 145, 1.1, "triangle", 0.03, 0.45);
+    }
+
+    playSentryAlert() {
+      // Mystic desert horn / tension alert pulse
+      this._tone(220, 293.66, 0.22, "sawtooth", 0.075, 0);
+      this._tone(440, 392, 0.28, "triangle", 0.08, 0.08);
     }
 
     playThunder() {
@@ -3877,6 +3919,7 @@
         waveProgressFill: document.getElementById("waveProgressFill"),
         muteBtn: document.getElementById("muteBtn"),
         muteIcon: document.getElementById("muteIcon"),
+        volumeSlider: document.getElementById("volumeSlider"),
         restartHudBtn: document.getElementById("restartHudBtn"),
         pauseBtn: document.getElementById("pauseBtn"),
         pauseIcon: document.getElementById("pauseIcon"),
@@ -4124,6 +4167,15 @@
       this.dom.menuAudioBtn.addEventListener("click", () => handleAudioToggle(this.dom.menuAudioBtn));
       this.dom.optAudioToggleBtn.addEventListener("click", () => handleAudioToggle(this.dom.optAudioToggleBtn));
       this.dom.muteBtn.addEventListener("click", () => handleAudioToggle(this.dom.muteBtn));
+
+      if (this.dom.volumeSlider) {
+        this.dom.volumeSlider.value = String(Math.round(this.audio.volume * 100));
+        this.dom.volumeSlider.addEventListener("input", () => {
+          this.audio.unlock();
+          this.audio.setVolume(parseFloat(this.dom.volumeSlider.value) / 100);
+          this._syncAudioIcon();
+        });
+      }
 
       // Difficulty selection
       this.dom.difficultyGrid.querySelectorAll(".diff-card").forEach((card) => {
@@ -4938,7 +4990,7 @@
           this.potentiometer.wiperSpeed,
           this.player,
           () => {
-            this.audio.playWarning();
+            this.audio.playSentryAlert();
             this.shakeMag = Math.max(this.shakeMag, 5);
             this.alertFlashTimer = Math.max(this.alertFlashTimer, 0.9);
             this.stabilityTimer = Math.max(0, this.stabilityTimer - 0.75);
@@ -5571,6 +5623,7 @@
           w.elapsed = 0;
           w.duration = Utils.rand(4.0, 5.4);
           w.dir = Math.random() < 0.5 ? 1 : -1;
+          this.audio.playWindGust();
           this.particles.spawnText(
             CONFIG.ARENA.cx,
             CONFIG.ARENA.top + 32,
