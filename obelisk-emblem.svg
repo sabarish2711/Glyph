@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <defs>
+    <linearGradient id="sunGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe49e"/>
+      <stop offset="60%" stop-color="#e38d42"/>
+      <stop offset="100%" stop-color="#8b3b2c"/>
+    </linearGradient>
+    <linearGradient id="pillarLeft" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e9bd78"/>
+      <stop offset="100%" stop-color="#b47942"/>
+    </linearGradient>
+    <linearGradient id="pillarRight" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7c4e2f"/>
+      <stop offset="100%" stop-color="#3c2319"/>
+    </linearGradient>
+    <linearGradient id="arcGlow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="50%" stop-color="#57f0ff"/>
+      <stop offset="100%" stop-color="#229ed9"/>
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="54" r="46" fill="none" stroke="#f0b65e" stroke-opacity="0.28" stroke-width="1.2" stroke-dasharray="4 4"/>
+  <circle cx="60" cy="54" r="36" fill="url(#sunGrad)" fill-opacity="0.22" stroke="#f0b65e" stroke-opacity="0.55" stroke-width="1.5"/>
+  <!-- Floating capstone -->
+  <polygon points="60,12 46,32 60,35" fill="#fff2bf"/>
+  <polygon points="60,12 74,32 60,35" fill="#57f0ff"/>
+  <!-- Main shaft -->
+  <polygon points="60,39 44,41 37,98 60,104" fill="url(#pillarLeft)"/>
+  <polygon points="60,39 76,41 83,98 60,104" fill="url(#pillarRight)"/>
+  <!-- Plinth -->
+  <polygon points="28,104 92,104 98,112 22,112" fill="#2d1b15" stroke="#c99352" stroke-width="1.2"/>
+  <!-- Carved lightning glyph -->
+  <polyline points="63,46 53,64 66,64 55,89" fill="none" stroke="url(#arcGlow)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Flanking mini arcs -->
+  <path d="M25,46 L36,41 L32,51 L43,47" fill="none" stroke="#57f0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+  <path d="M95,46 L84,41 L88,51 L77,47" fill="none" stroke="#57f0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+</svg>
