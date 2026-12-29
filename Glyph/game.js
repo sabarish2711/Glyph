@@ -4337,13 +4337,51 @@
       this.stabilityLockFlash = 0;
       this.stabilityLocksCount = 0;
       this.targetVoltageKv = 24.0;
+      this.hitStopTimer = 0;
+      this.shakeMag = 0;
+      this.screenFlash = 0;
+      this.alertTimer = this.alertDuration;
+      this.alertPaused = false;
+      this.alertFlashTimer = 0;
+      this.sectorElapsedSec = 0;
+      this.precisionInTime = 0;
+      this.precisionTotalTime = 0;
+      this.sectorMaxAlertPct = 0;
+      this.voltageKv = 0;
+      this.voltageHistory.fill(0);
+      this.motors.leftLoad = 0;
+      this.motors.rightLoad = 0;
+      this.motors.leftHeat = 0;
+      this.motors.rightHeat = 0;
+      if (this.wind) {
+        this.wind.active = false;
+        this.wind.strength = 0;
+        this.wind.elapsed = 0;
+        this.wind.timer = 8.5;
+      }
+      if (this.potentiometer) {
+        this.potentiometer.dragging = false;
+        this.potentiometer.noiseLevel = 0;
+        this.potentiometer.wiperSpeed = 0;
+        this.potentiometer.setAlpha(0.55, false);
+        this.potentiometer.prevAlpha = 0.55;
+      }
       if (this.sentries) {
         for (const s of this.sentries) {
           s.alertness = 0;
           s.state = "PATROL";
           s.radius = s.baseRadius;
+          s.cooldown = 0;
+          s.waveRing = 0;
         }
       }
+      // Clear any stale held input flags so restart is completely instant and clean
+      this.input.mouseDown = false;
+      this.input.dashQueued = false;
+      this.input.overloadQueued = false;
+      this.input.rightClickQueued = false;
+      this.input.wiperStepQueue = 0;
+      this.input.wiperJump = null;
       this.player.reset();
       this.player.maxHull = this.difficulty.maxHull;
       this.player.hull = this.difficulty.maxHull;
@@ -4639,14 +4677,20 @@
     }
 
     _populateSummary(container) {
-      const linked = this.links.length;
+      const precisionPct = this.precisionTotalTime > 0
+        ? Math.round((this.precisionInTime / this.precisionTotalTime) * 100)
+        : 0;
+      const elapsedSec = Math.round(this.sectorElapsedSec);
+      const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+      const ss = String(elapsedSec % 60).padStart(2, "0");
       container.innerHTML = `
         <div class="summary-cell"><span class="s-label">SCORE</span><span class="s-val">${Utils.formatNum(this.score)}</span></div>
         <div class="summary-cell"><span class="s-label">BEST</span><span class="s-val s-cyan">${Utils.formatNum(this.highScore)}</span></div>
         <div class="summary-cell"><span class="s-label">SECTOR</span><span class="s-val">${Utils.toRoman(this.sectorNum)}</span></div>
-        <div class="summary-cell"><span class="s-label">MAX COMBO</span><span class="s-val s-cyan">x${Math.floor(this.maxCombo)}</span></div>
+        <div class="summary-cell"><span class="s-label">TIME</span><span class="s-val">${mm}:${ss}</span></div>
+        <div class="summary-cell"><span class="s-label">PRECISION</span><span class="s-val s-cyan">${precisionPct}%</span></div>
+        <div class="summary-cell"><span class="s-label">PEAK ALERT</span><span class="s-val">${this.sectorMaxAlertPct}%</span></div>
       `;
-      void linked;
     }
 
     _loop(now) {
